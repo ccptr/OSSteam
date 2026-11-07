@@ -711,7 +711,7 @@ impl Core {
         }
         if installed.update_available && !req.allow_stale {
             return Err(conflict(format!(
-                "app {app} has an update; update it, or launch the installed build anyway with allow_stale"
+                "app {app} has an update; update it, or launch the installed build anyway (`ossteam launch --allow-stale`)"
             )));
         }
         let info = self

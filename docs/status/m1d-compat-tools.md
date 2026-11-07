@@ -1,6 +1,6 @@
 ---
 name: m1d-compat-tools
-description: M1d status - compat tool list, mappings, chain launch and install scripts in the prefix committed (scripts run live 2026-11-05); since 2026-11-07 they follow the official client (applied at install and verify, the prefix deleted at uninstall); the remaining live rows left
+description: M1d status - compat tool list, mappings, chain launch and install scripts in the prefix committed (scripts run live 2026-11-05); since 2026-11-07 they follow the official client (applied at install and verify, the prefix deleted at uninstall); on 2026-11-07 a tool installed at the first launch, stop under Proton and the tool settings passed live; the remaining live rows left
 metadata:
   type: project
 ---
@@ -28,14 +28,21 @@ Left:
   exit code; Spacewar had no entry due.
 - `steamclient.dll` in the prefix (compat-tools §6.3): ossteam's own
   DLLs since 2026-11-05, run live with Spacewar (32-bit); before that
-  no Windows game under Proton got past `SteamAPI_Init`. 64-bit games
-  and other Proton versions are unverified.
+  no Windows game under Proton got past `SteamAPI_Init`. Proton 9.0-4
+  too since 2026-11-07 (18010, 32-bit, connected). 64-bit games are
+  unverified.
 - Live runs: Spacewar starts under Proton Experimental (it stops at
   `ISteamController::Init`, [m1c-play](m1c-play.md)), and Counter-Strike 2
-  runs in sniper ([discovery-entries-official-steam](discovery-entries-official-steam.md));
-  the rows in `m1d.md` marked ⏳ are left.
-- The `use_tool_subprocess_reaper` SIGINT stop path is untested against
-  a real tool.
+  runs in sniper ([discovery-entries-official-steam](discovery-entries-official-steam.md)).
+  On 2026-11-07 the Penny Arcade Episode One demo (18010) ran under
+  Proton 9.0-4, which its first launch installed as a job, and `stop`
+  ended every process of its prefix; `config set compat.tool.*` and
+  CS2's `info` passed too ([m1d](../acceptance/m1d.md)). Left: the
+  official client's default for a Windows-only title, stats and
+  playtime through Proton (Spacewar is stopped), a native title's stats
+  in the runtime, a tool update, and a data directory outside home.
+- The `use_tool_subprocess_reaper` SIGINT stop path ran live 2026-11-07
+  (scout on soldier and sniper).
 - Seen 2026-11-04: an app with no `oslist` anywhere (Europa Universalis
   III Demo, 22150) gets `proton_experimental` as a title without a Linux
   version (§2), but its only choice is `none`, since §8's choices come

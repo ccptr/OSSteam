@@ -1,6 +1,6 @@
 ---
 name: m1c-play
-description: M1c status - launch layer, shim, user stats, remote storage, tickets and install scripts at the start committed (scripts 2026-11-05); Spacewar under Proton stops at ISteamController::Init; live runs and real Windows left
+description: M1c status - launch layer, shim, user stats, remote storage, tickets and install scripts at the start committed (scripts 2026-11-05); Spacewar under Proton stops at ISteamController::Init; on 2026-11-07 Portal passed the 32-bit, playtime, ShimReport and exit-8 rows live; the rest of the live runs and real Windows left
 metadata:
   type: project
 ---
@@ -57,5 +57,18 @@ order (00dca80), ISteamUserStats (b4b2808), RemoteStorage local files
   wait for real Windows ([hardware-mac-windows](hardware-mac-windows.md)).
   `kvsignatures` stay unchecked ([install-scripts-2-6](install-scripts-2-6.md)).
 
-Left: live runs (a 32-bit title, playtime on the account); install
+Live on 2026-11-07 ([m1c](../acceptance/m1c.md)): with Portal: First
+Slice (410, 32-bit, scout on soldier), the 32-bit row, playtime (the
+official client's figure for the account grew by the 16 minutes played
+through ossteam), the ShimReport and choosing an option; `stop`;
+exit code 8 when no private `~/.steam` can be made (the daemon in
+`bwrap --disable-userns`); entries removed at exit and after a crash,
+the taken-over real ones handed back. Steam answers the play session
+with `playing_app` and the account's persona `gameid` set; a friend's
+view needs a second account.
+
+Left: live runs (a native title without Steamworks, which the test
+account does not own; a game that ignores `stop`; a launcher; logged-off
+play, which needs the network cut; `--allow-stale` for a new build;
+logout; Spacewar's stats, behind `ISteamController::Init`); install
 scripts on real Windows.

@@ -59,24 +59,24 @@ date and the build.
 
 | Check | Linux x86_64 | Windows x86_64 |
 |---|---|---|
-| `info` lists the launch options; `launch --option` picks one; an option that does not qualify fails with exit code 1 | ⏳ in part, 2026-11-04: 18010's macOS option 1 refused ("cannot be launched here") and an unknown option 9 refused, both exit 1; picking a qualifying option not yet run | ⏳ |
-| A native title without Steamworks runs; `running` lists it; `launch --wait` reports its exit code | ⏳ | ⏳ |
-| `stop` closes the game; a game that ignores the request is killed after the timeout | ⏳ | ⏳ |
+| `info` lists the launch options; `launch --option` picks one; an option that does not qualify fails with exit code 1 | ✅ 2026-11-04 and 2026-11-07: 18010's macOS option 1 refused ("cannot be launched here") and an unknown option 9 refused, both exit 1; Portal: First Slice (410) started with `--option 2` (its Linux option) | ⏳ |
+| A native title without Steamworks runs; `running` lists it; `launch --wait` reports its exit code | ⏳ in part, 2026-11-07, with Portal: First Slice (410), which uses Steamworks: `running` listed it with its pid and time, and `launch --wait` printed "exited by signal 2 after 10m 37s" and the ShimReport when `stop` ended it (the CLI's own exit code is 0, SPEC §15.3). The test account owns no native title without Steamworks | ⏳ |
+| `stop` closes the game; a game that ignores the request is killed after the timeout | ⏳ in part, 2026-11-07: `stop` closed Portal: First Slice (410) in the Steam Linux Runtime 1.0 in 1.2 s, through the runtime's `use_tool_subprocess_reaper` (signal 2). A game that ignores the request not yet run | ⏳ |
 | A game that starts a child and exits (a launcher) stays running until the last process is gone | ⏳ | ⏳ |
 | Spacewar (480) runs through the shim: `SteamAPI_Init` succeeds, the persona name and Steam id are the account's | ⏳ | ⏳ |
 | Spacewar: stats and achievements set in game show up on the official client and the profile | ⏳ | ⏳ |
 | Spacewar: a cleared achievement is cleared on the official client | ⏳ | ⏳ |
 | Spacewar: achievement icons and global percentages load | ⏳ | ⏳ |
-| A 32-bit Steamworks title runs through `sdk32` / `SteamClientDll` | ⏳ | ⏳ |
+| A 32-bit Steamworks title runs through `sdk32` / `SteamClientDll` | ✅ 2026-11-03 and 2026-11-07: Portal: First Slice (410, 32-bit `hl2_linux`) in the Steam Linux Runtime 1.0 loaded `sdk32/steamclient.so` from its private `~/.steam` and connected (`arch=x86`), got its ownership ticket, and ran to its menu; 15 interface versions handed out | ⏳ |
 | A title that authenticates with an auth session ticket or an encrypted app ticket gets past it | ⏳ | ⏳ |
-| Playtime: a session of 10 minutes or more adds to the account's playtime | ⏳ | ⏳ |
-| In-game presence shows on a friend's client while the game runs, and ends when it exits | ⏳ | ⏳ |
-| The `ShimReport` after exit lists the interfaces the game used and the unimplemented calls | ⏳ | ⏳ |
+| Playtime: a session of 10 minutes or more adds to the account's playtime | ✅ 2026-11-07, Portal: First Slice (410): three sessions through ossteam (10m 37s, 5m 24s, 15 s) took the official client's figure for the test account from 3 to 19 minutes, with `LastPlayed` at the end of the last session (15:51:01 UTC), read from its `localconfig.vdf` after it signed in | ⏳ |
+| In-game presence shows on a friend's client while the game runs, and ends when it exits | ⏳ in part, 2026-11-07: after the play session for 410, Steam answered `ClientPlayingSessionState` (9600) with `playing_blocked` false and `playing_app` 410, and sent the account's own `ClientPersonaState` (766) with `gameid` 410. A friend's client needs a second account; the community profile, read without signing in, said "Currently Online" throughout | ⏳ |
+| The `ShimReport` after exit lists the interfaces the game used and the unimplemented calls | ✅ 2026-11-07: Portal: First Slice (410, 15 interface versions, 22 unimplemented calls with counts, `SteamInput006` first) and 18010 under Proton (30 versions, `STEAMAPPS_INTERFACE_VERSION001::GetAppData`), printed by `stop`, `launch --wait` and `info` | ⏳ |
 | A SteamStub-protected title is refused with exit code 7 and its files are unchanged | n/a | ⏳ |
-| With the official client's discovery entries in place, `launch` fails with exit code 8 and they are unchanged | ⏳ | ⏳ |
-| Logout and daemon exit remove ossteam's discovery entries; a crashed daemon's are removed at the next start | ⏳ | ⏳ |
+| With the official client's discovery entries in place, `launch` fails with exit code 8 and they are unchanged | ✅ 2026-11-07, when no private `~/.steam` can be made (with one, launches work, DISC-4): the daemon run inside `bwrap --unshare-user --disable-userns`, so its namespace failed ("No space left on device"); `status` printed DISC-6's two lines, `launch 410` warned and failed with exit 8, naming the official `sdk64` link and the ways out, and the official links and `steam.pid` were byte-for-byte as before | ⏳ |
+| Logout and daemon exit remove ossteam's discovery entries; a crashed daemon's are removed at the next start | ⏳ in part, 2026-11-07: daemon exit removed `<data>/steam-sdk/steam.pid`; after a SIGKILL the next start replaced the dead pid with its own. With `discovery.take_over_official` on and the real entries taken over, a SIGKILL left them pointing at ossteam, and the next start handed them back from `official-entries.toml` first thing ("handed back … which an earlier ossteamd held"); turning the setting off left the official links and `steam.pid` as they were before. Logout not run: it deletes the stored sign-in | ⏳ |
 | A game started while the connection is down runs logged off, and its play session is reported after the reconnect | ⏳ | ⏳ |
-| `launch` refuses an app with an update pending unless `--allow-stale`, and an app with a job working on it | ⏳ in part, 2026-11-04: Portal: First Slice (410) with a pending update (a Proton choice, `content.auto_update` never) and 18030 with a verify running were both refused with exit 8; `--allow-stale` not yet run | ⏳ |
+| `launch` refuses an app with an update pending unless `--allow-stale`, and an app with a job working on it | ⏳ in part, 2026-11-04 and 2026-11-07: Portal: First Slice (410) with a pending update (a Proton choice, `content.auto_update` never) and 18030 with a verify running were both refused with exit 8. On 2026-11-07 `--allow-stale` got past the update check and was refused at the next one, as it should be ("installed for linux, but its compatibility tool runs windows programs"); a pending update that is a new build is still to run | ⏳ |
 | §20: shim callback-pump overhead ≤ 5 µs per `RunCallbacks` with nothing pending | ⏳ | ⏳ |
 
 The §20 check runs `cargo test --release -p ossteam-steamclient --test

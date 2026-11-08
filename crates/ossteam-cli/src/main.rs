@@ -398,11 +398,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         } => content::install(cli, app, folder.as_deref(), branch.as_deref(), *wait),
         Command::Update { apps, all, wait } => content::update(cli, apps, *all, *wait),
         Command::Verify { app, wait } => content::verify(cli, app, *wait),
-        Command::Uninstall {
-            app,
-            yes,
-            wait,
-        } => content::uninstall(cli, app, *yes, *wait),
+        Command::Uninstall { app, yes, wait } => content::uninstall(cli, app, *yes, *wait),
         Command::Jobs { action } => match action.as_ref().unwrap_or(&JobsAction::List) {
             JobsAction::List => content::list_jobs(cli),
             JobsAction::Pause { job } => content::control(cli, *job, content::Control::Pause),

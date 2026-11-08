@@ -14,7 +14,7 @@ use crate::content::script::{Key, ScriptFile, ValueRef};
 pub const FILE_NAME: &str = "state.db";
 
 /// The schema version this build writes, kept in `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE accounts (
@@ -130,6 +130,13 @@ const SCHEMA_V8: &str = "
     );
 ";
 
+/// The update a cancelled update job would have installed (`content.md`
+/// §10), so automatic updates skip it but not a later one. `NULL` when
+/// none was cancelled.
+const SCHEMA_V9: &str = "
+    ALTER TABLE installed_apps ADD COLUMN declined_update TEXT;
+";
+
 /// The persona state a user chose (`pics.md` §8). The numbers are stored
 /// and must not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -202,6 +209,7 @@ impl Db {
                     (5, SCHEMA_V6),
                     (6, SCHEMA_V7),
                     (7, SCHEMA_V8),
+                    (8, SCHEMA_V9),
                 ] {
                     if version <= from {
                         tx.execute_batch(schema)?;
@@ -390,6 +398,9 @@ pub struct InstalledApp {
     pub update_available: bool,
     /// What the depots were chosen for: `windows`, `macos` or `linux`.
     pub platform: String,
+    /// The update a cancelled update job would have installed, as
+    /// `core::jobs` writes it; automatic updates skip that one.
+    pub declined_update: Option<String>,
     pub depots: Vec<InstalledDepot>,
     pub scripts: Vec<ScriptFile>,
     /// What the scripts wrote, for verify and uninstall to remove.
@@ -449,7 +460,7 @@ impl Db {
     pub fn installed_apps(&self) -> anyhow::Result<Vec<InstalledApp>> {
         let mut stmt = self.conn.prepare(
             "SELECT app_id, folder_id, install_dir, branch, build_id, size, update_available,
-                    platform
+                    platform, declined_update
              FROM installed_apps ORDER BY app_id",
         )?;
         let mut apps: Vec<InstalledApp> = stmt
@@ -463,6 +474,7 @@ impl Db {
                     size: r.get::<_, i64>(5)? as u64,
                     update_available: r.get(6)?,
                     platform: r.get(7)?,
+                    declined_update: r.get(8)?,
                     depots: Vec::new(),
                     scripts: Vec::new(),
                     script_values: Vec::new(),
@@ -544,8 +556,8 @@ impl Db {
         tx.execute(
             "INSERT INTO installed_apps
                  (app_id, folder_id, install_dir, branch, build_id, size, update_available,
-                  platform)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                  platform, declined_update)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 app.app_id.0,
                 app.folder_id,
@@ -554,7 +566,8 @@ impl Db {
                 app.build_id,
                 app.size as i64,
                 app.update_available,
-                app.platform
+                app.platform,
+                app.declined_update
             ],
         )?;
         for d in &app.depots {
@@ -623,6 +636,14 @@ impl Db {
         self.conn.execute(
             "UPDATE installed_apps SET update_available = ?2 WHERE app_id = ?1",
             params![app.0, available],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_declined_update(&self, app: AppId, update: Option<&str>) -> anyhow::Result<()> {
+        self.conn.execute(
+            "UPDATE installed_apps SET declined_update = ?2 WHERE app_id = ?1",
+            params![app.0, update],
         )?;
         Ok(())
     }
@@ -895,6 +916,7 @@ mod tests {
             size: 1 << 40,
             update_available: false,
             platform: "linux".into(),
+            declined_update: None,
             depots: vec![InstalledDepot {
                 depot: DepotId(481),
                 manifest: ManifestId(u64::MAX - 1),
@@ -926,9 +948,12 @@ mod tests {
         db.set_installed(&app).unwrap();
         db.set_installed(&app).unwrap();
         db.set_update_available(AppId(480), true).unwrap();
+        db.set_declined_update(AppId(480), Some("linux 481:2"))
+            .unwrap();
         let got = db.installed_apps().unwrap();
         assert_eq!(got.len(), 1);
         assert!(got[0].update_available);
+        assert_eq!(got[0].declined_update.as_deref(), Some("linux 481:2"));
         assert_eq!(got[0].depots, app.depots);
         assert_eq!(got[0].scripts, app.scripts);
         assert_eq!(got[0].script_values, app.script_values);

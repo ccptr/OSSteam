@@ -9,18 +9,21 @@ use std::time::Duration;
 use ossteam_ipc::v1::{self, ErrorCode, PersonaState, SettingKind, SettingSource};
 use ossteam_ui::element::{FocusHandle, ScrollHandle, panel, text};
 use ossteam_ui::folder_picker::{self, pick_folder};
-use ossteam_ui::style::{Align, Edges, Styled};
+use ossteam_ui::icon::Icon;
+use ossteam_ui::scene::Color;
+use ossteam_ui::style::{Align, CursorIcon, Edges, Styled};
 use ossteam_ui::text_field::TextField;
 use ossteam_ui::window::{Cx, ViewCx};
 
 use crate::format;
 use crate::gui::Gui;
+use crate::icons::{self, icon};
 use crate::model::Model;
 use crate::store::{self, Read};
 use crate::theme::Palette;
 use crate::widgets::{
-    self, El, SMALL, Tone, button, card, choice, error_text, muted, page_title, pill, row,
-    scrolling_page, section, switch, text_field,
+    self, El, SMALL, Tone, button, card, choice, error_text, muted, pill, row, scrolling_page,
+    section, switch, text_field,
 };
 
 const DOWNLOAD_KEYS: [&str; 5] = [
@@ -73,6 +76,17 @@ impl Category {
             Category::Daemon => {
                 "The ossteamd process this window talks to, and its other settings."
             }
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Category::Folders => icons::FOLDER,
+            Category::Downloads => icons::DOWNLOAD,
+            Category::Compatibility => icons::LAYERS,
+            Category::Discovery => icons::TARGET,
+            Category::Account => icons::USER,
+            Category::Daemon => icons::SERVER,
         }
     }
 
@@ -360,16 +374,11 @@ fn setting(g: &Gui, s: &v1::Setting, label: Option<String>, p: Palette, cx: &Vie
         })
 }
 
-/// Rows in a card, a line between each.
+/// Rows, each on a band of its own (`gui.md` §1.1).
 fn rows(p: Palette, rows: Vec<El>) -> El {
-    let mut card = card(p).gap(10.0);
-    for (i, r) in rows.into_iter().enumerate() {
-        if i > 0 {
-            card = card.child(widgets::divider(p));
-        }
-        card = card.child(r);
-    }
-    card
+    panel()
+        .gap(6.0)
+        .children(rows.into_iter().map(|r| card(p).pad_xy(16.0, 8.0).child(r)))
 }
 
 /// Asks for a folder and adds it. The picker blocks: on a thread of its
@@ -855,54 +864,89 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     };
 
     let mut nav = panel()
-        .width(232.0)
+        .width(240.0)
         .no_shrink()
         .fill_height()
         .gap(2.0)
-        .pad(12.0)
-        .background(p.chrome)
-        .border_sides(
-            Edges {
-                right: 1.0,
-                ..Edges::default()
-            },
-            p.border,
-        )
+        .padding(Edges {
+            top: 24.0,
+            left: 0.0,
+            right: 10.0,
+            bottom: 12.0,
+        })
+        .background(p.sidebar)
         .child(
-            panel()
-                .pad_xy(10.0, 10.0)
-                .child(widgets::section_label(p, "Settings")),
+            text("OSSTEAM SETTINGS")
+                .font_size(widgets::HEADING)
+                .font_weight(widgets::BOLD)
+                .text_color(p.accent)
+                .pad_xy(22.0, 0.0)
+                .margin(Edges {
+                    bottom: 18.0,
+                    ..Edges::default()
+                }),
         );
     for c in categories {
+        let selected = c == category;
+        let hover = p.hover;
         nav = nav.child(
-            button(p, c.id(), c.name())
-                .ghost()
-                .full_width()
-                .selected(c == category)
-                .on_click(move |g, _| {
+            panel()
+                .id(c.id())
+                .focus(FocusHandle::named(c.id()))
+                .tab_stop(true)
+                .row()
+                .align(Align::Center)
+                .gap(12.0)
+                .height(40.0)
+                .pad_xy(20.0, 0.0)
+                .border(2.0, Color::TRANSPARENT)
+                .when(selected, |d| d.background(p.surface_raised))
+                .when(!selected, |d| d.hover_style(move |s| s.background(hover)))
+                .focus_style(move |s| s.border_color(p.focus_ring))
+                .cursor(CursorIcon::Pointer)
+                .font_size(widgets::TEXT)
+                .text_color(if selected { p.text } else { p.muted })
+                .on_click(move |g: &mut Gui, _| {
                     g.settings.category = c;
                     g.settings.scroll.set_offset(0.0);
-                }),
+                })
+                .child(icon(
+                    c.icon(),
+                    18.0,
+                    if selected { p.text } else { p.muted },
+                ))
+                .child(text(c.name())),
         );
     }
 
     let body = panel()
-        .gap(24.0)
-        .pad(32.0)
-        .child(page_title(
-            p,
-            category.name(),
-            Some(category.about().to_owned()),
-        ))
+        .gap(22.0)
+        .padding(Edges {
+            top: 30.0,
+            left: 28.0,
+            right: 28.0,
+            bottom: 32.0,
+        })
+        .child(
+            panel()
+                .gap(6.0)
+                .child(
+                    text(category.name())
+                        .font_size(widgets::TITLE)
+                        .font_weight(widgets::BOLD),
+                )
+                .child(muted(p, category.about())),
+        )
         .child(content);
     panel().row().fill().child(nav).child(
         scrolling_page(&g.settings.scroll)
+            .background(p.background)
             .id("settings-page")
             .focus(page_focus())
             .fill_height()
             .grow()
             .min_width(0.0)
-            .child(widgets::centred(860.0, body)),
+            .child(panel().max_width(940.0).child(body)),
     )
 }
 

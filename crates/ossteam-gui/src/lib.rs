@@ -12,6 +12,7 @@ mod bench;
 pub mod daemon;
 mod format;
 mod gui;
+mod icons;
 pub mod model;
 mod pages;
 mod queue;

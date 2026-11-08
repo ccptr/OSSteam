@@ -17,12 +17,14 @@ use ossteam_ui::window::{Cx, Timer, ViewCx};
 use crate::bench::LibraryBench;
 use crate::format;
 use crate::gui::{Gui, Page};
+use crate::icons::{self, icon};
 use crate::model::{Asset, Model};
 use crate::store::LibraryQuery;
 use crate::theme::Palette;
 use crate::thumbnails::{Fit, Thumbnail};
 use crate::widgets::{
-    self, El, SEMIBOLD, SMALL, Tone, badge, chip, empty_state, muted, page_title, pill, text_field,
+    self, El, SEMIBOLD, SMALL, Tone, badge, chip, empty_state, heading_line, muted, pill,
+    text_field,
 };
 
 const LIST_CONTEXT: &str = "LibraryList";
@@ -31,21 +33,20 @@ const GRID_CONTEXT: &str = "LibraryGrid";
 const SEARCH_DELAY: Duration = Duration::from_millis(150);
 /// An app the arrows chose in the list opens once they rest this long.
 const OPEN_DELAY: Duration = Duration::from_millis(150);
-pub const SIDEBAR_WIDTH: f32 = 300.0;
-/// Capsules are 600 × 900 images.
-pub const ART_WIDTH: f32 = 160.0;
-pub const ART_HEIGHT: f32 = 240.0;
-/// Around a capsule: its selection, and its name under it.
-const CELL_PAD: f32 = 6.0;
-const NAME_HEIGHT: f32 = 28.0;
+pub const SIDEBAR_WIDTH: f32 = 272.0;
+/// Capsules are 600 × 900 images, shown without names (`gui.md` §1.1).
+pub const ART_WIDTH: f32 = 150.0;
+pub const ART_HEIGHT: f32 = 225.0;
+/// Around a capsule: room for its selection ring.
+const CELL_PAD: f32 = 3.0;
 pub const CELL_WIDTH: f32 = ART_WIDTH + 2.0 * CELL_PAD;
-pub const CELL_HEIGHT: f32 = ART_HEIGHT + NAME_HEIGHT + 2.0 * CELL_PAD;
-pub const GAP: f32 = 12.0;
+pub const CELL_HEIGHT: f32 = ART_HEIGHT + 2.0 * CELL_PAD;
+pub const GAP: f32 = 15.0;
 /// The grid's padding, each side.
-const PAD: f32 = 28.0;
-/// The selection's border around a capsule's art.
+const PAD: f32 = 24.0;
+/// The selection's ring around a capsule's art.
 const BORDER: f32 = 2.0;
-pub const LIST_ROW: f32 = 34.0;
+pub const LIST_ROW: f32 = 28.0;
 /// The rows Page Up and Page Down move by in the grid; the list moves by
 /// [`LIST_PAGE`].
 const PAGE_ROWS: usize = 3;
@@ -363,8 +364,11 @@ fn sidebar(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx)
     let page = &g.library;
     let apps = lib.map(|l| shown(g, l));
     let count = apps.as_ref().map_or(0, |a| a.len());
+    let total = lib.map_or(0, |l| l.apps.len());
     let search = text_field(p, cx, search_focus(), |g: &mut Gui| &mut g.library.search)
+        .icon(p, icons::SEARCH)
         .fill_width()
+        .height(32.0)
         .on_change(|g, cx| {
             g.library.search_timer = Some(cx.after(SEARCH_DELAY, |g, _| query_now(g)));
         })
@@ -397,56 +401,92 @@ fn sidebar(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx)
         ));
     let home_selected = g.app.is_none();
     let hover = p.hover;
+    // All apps: a wide button with the grid's icon, lighter while the
+    // grid shows.
     let home = panel()
         .id("library-home")
         .focus(FocusHandle::named("library-home"))
         .tab_stop(true)
         .row()
         .align(Align::Center)
-        .gap(8.0)
-        .height(LIST_ROW)
-        .margin(Edges {
-            left: 8.0,
-            right: 8.0,
-            ..Edges::default()
-        })
+        .gap(10.0)
+        .height(32.0)
         .pad_xy(10.0, 0.0)
         .radius(widgets::RADIUS)
         .border(2.0, Color::TRANSPARENT)
-        .font_size(widgets::TEXT)
-        .font_weight(SEMIBOLD)
-        .cursor(CursorIcon::Pointer)
-        .when(home_selected, |d| d.background(p.selection))
-        .when(!home_selected, |d| {
-            d.hover_style(move |s| s.background(hover))
+        .background(if home_selected {
+            p.surface_raised
+        } else {
+            p.surface
         })
+        .font_size(widgets::TEXT)
+        .cursor(CursorIcon::Pointer)
+        .hover_style(move |s| s.background(hover))
         .focus_style(move |s| s.border_color(p.focus_ring))
         .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| g.back_to_library(cx))
+        .child(icon(icons::GRID, 14.0, p.text))
         .child(text("All apps").grow())
         .child(text(count.to_string()).font_size(SMALL).text_color(p.muted));
     let ring = p.focus_ring;
     let body: El = match apps {
-        None => panel().pad(16.0).child(muted(p, "Reading the library…")),
-        Some(apps) if apps.is_empty() => panel().pad(16.0).child(muted(p, "No apps match.")),
+        None => panel().pad(12.0).child(muted(p, "Reading the library…")),
+        Some(apps) if apps.is_empty() => panel().pad(12.0).child(muted(p, "No apps match.")),
         Some(apps) => app_list(apps, &page.list_scroll),
     };
+    // The list's heading: what it shows of how many (`gui.md` §1.1).
+    let heading = panel()
+        .row()
+        .align(Align::Center)
+        .gap(6.0)
+        .pad_xy(12.0, 0.0)
+        .height(26.0)
+        .font_size(SMALL)
+        .child(panel().width(8.0).height(1.0).background(p.muted))
+        .child(
+            text(if g.library.updates_only {
+                "UPDATES"
+            } else if g.library.installed_only {
+                "INSTALLED"
+            } else {
+                "ALL"
+            })
+            .font_weight(500)
+            .text_color(p.text),
+        )
+        .child(text(format!("({count}/{total})")).text_color(p.faint));
     panel()
         .width(SIDEBAR_WIDTH)
         .no_shrink()
         .fill_height()
-        .background(p.chrome)
+        .background(p.sidebar)
         .border_sides(
             Edges {
                 right: 1.0,
                 ..Edges::default()
             },
-            p.border,
+            if p.dark {
+                Color::rgb(0x16181b)
+            } else {
+                p.border
+            },
         )
-        .child(panel().gap(10.0).pad(12.0).child(search).child(filters))
-        .child(home)
+        .child(
+            panel()
+                .gap(8.0)
+                .padding(Edges {
+                    top: 8.0,
+                    left: 6.0,
+                    right: 6.0,
+                    bottom: 6.0,
+                })
+                .child(home)
+                .child(filters)
+                .child(search),
+        )
         .when_some(lib.and_then(|l| status_line(l, p)), |d, s| {
             d.child(panel().pad_xy(0.0, 6.0).child(s))
         })
+        .child(heading)
         .child(
             panel()
                 .id("library-items")
@@ -475,13 +515,9 @@ fn sidebar(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx)
                 .grow()
                 .min_height(0.0)
                 .margin(Edges {
-                    top: 4.0,
-                    left: 4.0,
-                    right: 4.0,
                     bottom: 4.0,
+                    ..Edges::default()
                 })
-                .pad(2.0)
-                .radius(8.0)
                 .border(2.0, Color::TRANSPARENT)
                 .focus_style(move |s| s.border_color(ring))
                 .child(body),
@@ -514,8 +550,7 @@ fn app_list(apps: Rc<Vec<usize>>, scroll: &ScrollHandle) -> El {
             .row()
             .align(Align::Center)
             .gap(8.0)
-            .pad_xy(10.0, 0.0)
-            .radius(widgets::RADIUS)
+            .pad_xy(14.0, 0.0)
             .cursor(CursorIcon::Pointer)
             .when(selected, |d| d.background(p.selection))
             .when(!selected, |d| d.hover_style(move |s| s.background(hover)))
@@ -526,7 +561,7 @@ fn app_list(apps: Rc<Vec<usize>>, scroll: &ScrollHandle) -> El {
                     .min_width(0.0)
                     .clip()
                     .nowrap()
-                    .font_size(widgets::TEXT)
+                    .font_size(13.0)
                     .font_weight(if open { SEMIBOLD } else { 400 })
                     .text_color(colour),
             )
@@ -555,16 +590,26 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
         Asset::Waiting => Thumbnail::Loading,
         Asset::Missing => Thumbnail::Failed,
     };
+    // Without art, the name stands in for it (`gui.md` §4.2).
     let art_body = match image_now {
-        Thumbnail::Ready(img) => image(img).radius(6.0),
+        Thumbnail::Ready(img) => image(img).radius(2.0),
         Thumbnail::Loading | Thumbnail::Failed => panel()
             .fill()
             .pad(14.0)
             .justify(Justify::Center)
             .align(Align::Center)
+            .background_gradient(
+                p.surface_raised,
+                if p.dark {
+                    Color::rgb(0x1f3a5c)
+                } else {
+                    p.hover
+                },
+                90.0,
+            )
             .font_size(widgets::HEADING)
-            .font_weight(SEMIBOLD)
-            .text_color(p.muted)
+            .font_weight(500)
+            .text_color(p.text)
             .child(text(name(a))),
     };
     let badge_el = activity(m, a).map(|(w, tone)| {
@@ -589,7 +634,7 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
     let art = panel()
         .size(ART_WIDTH, ART_HEIGHT)
         .no_shrink()
-        .radius(8.0)
+        .radius(widgets::RADIUS)
         .clip()
         .background(p.surface_raised)
         .border(
@@ -608,23 +653,13 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
         .size(CELL_WIDTH, CELL_HEIGHT)
         .no_shrink()
         .pad(CELL_PAD)
-        .gap(6.0)
-        .radius(12.0)
+        .radius(widgets::RADIUS + CELL_PAD)
         .cursor(CursorIcon::Pointer)
-        .when(selected, |d| d.background(p.selection))
+        .tooltip(name(a))
+        .when(selected, |d| d.background(p.accent))
         .when(!selected, |d| d.hover_style(move |s| s.background(hover)))
         .on_click(move |g, cx| clicked_in_grid(g, cx, id))
         .child(art)
-        .child(
-            text(name(a))
-                .width(ART_WIDTH)
-                .clip()
-                .nowrap()
-                .pad_xy(2.0, 0.0)
-                .font_size(13.0)
-                .font_weight(500)
-                .text_color(if a.installed { p.text } else { p.muted }),
-        )
 }
 
 fn grid(apps: Rc<Vec<usize>>, cols: usize, scroll: &ScrollHandle) -> El {
@@ -659,12 +694,7 @@ fn home(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx) ->
         (false, false) => "All apps",
     };
     let installed = lib.map_or(0, |l| l.apps.iter().filter(|a| a.installed).count());
-    let sub = lib.map(|_| {
-        format!(
-            "{n} app{}, {installed} installed",
-            if n == 1 { "" } else { "s" }
-        )
-    });
+    let count = lib.map(|_| format!("{n}, {installed} installed"));
     let body: El = match apps {
         None => empty_state(p, "Reading the library…", "ossteamd is listing the apps."),
         Some(apps) if apps.is_empty() => {
@@ -680,19 +710,17 @@ fn home(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx) ->
     let ring = p.focus_ring;
     panel()
         .fill()
-        .gap(16.0)
+        .gap(14.0)
         .padding(Edges {
-            top: 24.0,
+            top: 18.0,
             left: PAD - 4.0,
             right: PAD - 4.0,
             bottom: 0.0,
         })
         .child(
             panel()
-                .row()
-                .align(Align::End)
                 .pad_xy(4.0, 0.0)
-                .child(page_title(p, heading, sub)),
+                .child(heading_line(p, heading, count)),
         )
         .child(
             panel()
@@ -737,7 +765,7 @@ fn home(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx) ->
                 .grow()
                 .min_height(0.0)
                 .pad(2.0)
-                .radius(12.0)
+                .radius(widgets::RADIUS)
                 .border(2.0, Color::TRANSPARENT)
                 .focus_style(move |s| s.border_color(ring))
                 .child(body),
@@ -758,7 +786,14 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
         .row()
         .fill()
         .child(sidebar(g, lib.as_deref(), p, cx))
-        .child(panel().grow().min_width(0.0).fill_height().child(main))
+        .child(
+            panel()
+                .grow()
+                .min_width(0.0)
+                .fill_height()
+                .background(p.background)
+                .child(main),
+        )
 }
 
 /// The capsules a library shows, in the order shown, for the bench.

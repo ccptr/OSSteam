@@ -14,7 +14,9 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 use crate::image::Image;
-use crate::render::shape::{gradient_position, mix, premultiplied, quad_pixel, rounded_rect_distance};
+use crate::render::shape::{
+    gradient_position, mix, premultiplied, quad_pixel, rounded_rect_distance,
+};
 use crate::scene::{Color, ImageQuad, Item, Primitive, Quad, Rect, Scene, ScrollLayer};
 use crate::text::{GlyphCache, GlyphImage};
 
@@ -936,7 +938,10 @@ mod tests {
         let ((r0, b0), (rm, bm), (r9, b9)) = (at(0), at(50), at(99));
         assert!(r0 > 250 && b0 < 5, "starts red: {r0} {b0}");
         assert!(r9 < 5 && b9 > 250, "ends blue: {r9} {b9}");
-        assert!((120..=135).contains(&rm) && (120..=135).contains(&bm), "{rm} {bm}");
+        assert!(
+            (120..=135).contains(&rm) && (120..=135).contains(&bm),
+            "{rm} {bm}"
+        );
     }
 
     #[test]

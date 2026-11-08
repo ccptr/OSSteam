@@ -2,27 +2,34 @@
 
 | | |
 |---|---|
-| Status | Draft for M1e. ossteam's own design; nothing here is observed from the official client. The GUI is on `ossteam-ui` (ADR 0004, accepted 2026-11-03) |
+| Status | Draft for M1e. The layout and colours follow the official desktop client (observed 2026-11-07, §1.1); the drawing, icons, wording and font are ossteam's own. The GUI is on `ossteam-ui` (ADR 0004, accepted 2026-11-03) |
 | Requirements | SPEC §16 (GUI-1 to GUI-5), LEAF-1 to LEAF-3, CONC-3, D-2, §20 |
 | Code | `crates/ossteam-gui` |
 
 `ossteam-gui` is a leaf client (LEAF-1): it shows what the daemon reports
 and asks the daemon for every change. This page covers how it talks to
 the daemon, what it keeps, its views, the IPC each view uses, and its
-keyboard map. The look of the official client is not a goal; what the
-GUI shows about an account, an app or a job must be what the daemon
-reports, and the same thing the CLI would print.
+keyboard map. Its layout, sizes and colours follow the official
+desktop client's (§1.1), so that someone who knows that client finds
+their way; nothing of Valve's is copied: no logos, artwork, icons,
+fonts or text (LIC-8, RE-2). The GUI shows only what ossteam does: a
+part of the official client ossteam does not have (the store, friends,
+the community) has no button that would do nothing (SPEC §2.1). What
+the GUI shows about an account, an app or a job must be what the
+daemon reports, and the same thing the CLI would print.
 
 ## 1. Window and navigation
 
 One window. From top to bottom:
 
-- a top bar with ossteam's name, the three pages, Library, Downloads
-  (with the number of unfinished jobs, when there are any) and Settings,
-  a line under the page shown, and at the right the account button: the
-  account's picture (its first letter on a colour from its Steam ID), its
-  persona name, and a dot and word for its persona state, or *Not logged
-  on* (§4.6);
+- the top bar, in two rows: a thin one with ossteam's mark and name at
+  the left and the account button at the right: the account's picture
+  (its first letter on a colour from its Steam ID), its persona name in
+  the accent colour, a dot for its persona state, and a chevron, or *Not
+  signed in* (§4.6); and under it the pages as large upper-case words,
+  LIBRARY, DOWNLOADS (with the number of unfinished jobs, when there
+  are any) and SETTINGS, the one shown in the accent colour with a line
+  under it;
 - the page;
 - the status bar (§4.7).
 
@@ -30,14 +37,66 @@ The Library page is a sidebar beside a main pane (§4.2). The App page
 (§4.3) opens in the main pane, beside the sidebar, until it is closed.
 Notices (§2.4) appear over the bottom right corner of the page.
 
-The pages follow one look in both appearances (`theme.rs`, the
-controls in `widgets.rs`): cards with rounded corners for groups of
-facts and controls, small upper-case labels over sections, coloured
-pills for states (a job's state and kind, *Update*, *Running*, a
-setting's source), and buttons in a few kinds: the main action of a
-page large (Play green, Install and Update in the accent colour),
-secondary and danger buttons, and small ghost buttons for lesser
-actions.
+### 1.1 The look
+
+The official client's library, game page, downloads, settings and
+sign-in windows were looked at on the test account on 2026-11-07, at
+scale 1 in a window of 1600 × 1000 points, for their layout, sizes and
+colours; these are facts about its appearance, written down in our
+words. ossteam draws the same arrangement with its own controls
+(`theme.rs`, `widgets.rs`) and icons (`icons.rs`, simple shapes of its
+own drawn by `ossteam-ui`), in the system font:
+
+- **Bars.** The top bar is 78 points high and the status bar 44, both
+  in the darkest colour (`#171d25`). The page words are 19 points,
+  semibold; the one shown is in the accent blue (`#1a9fff`) over a
+  line 3 points high.
+- **The library.** The sidebar is 272 points wide and a little lighter
+  than the bars (`#24282f`), with a dark line along its edge. At its
+  top, a full-width button for the grid of every app with a square
+  button beside it, the filters, and the search with a magnifier; then
+  a heading in small capitals with the count shown and the count in
+  total (`ALL (12/189)`), and rows 28 points high: the app's name,
+  bright when installed and grey when not, the row chosen in a muted
+  blue (`#3e4e69`). The main pane is a dark blue-grey (`#2a2f38`); its
+  grid has a heading with the number of apps in grey and a line to the
+  right edge, and capsules of 2:3 art (150 × 225 points) without names
+  under them: the name shows only where there is no art.
+- **The game page.** The hero runs the main pane's whole width, 320
+  points high, the logo over its bottom left corner; under it a bar on
+  a darker band holds the main action, a large green button with a
+  triangle and an upper-case word, then the facts of the install in
+  small capitals over their values, and the lesser actions at the right.
+  Under the bar, cards without borders and with square corners, on a
+  colour a little lighter than the page, each under a heading in small
+  capitals.
+- **Downloads.** A band 200 points high, near black with a blue glow
+  at the left, holds the running job and, at the right, its rate and
+  time left in small capitals over their values; under it *Up next*
+  with its count in grey and a line to the right edge, then the jobs,
+  then *Completed* the same way.
+- **Settings.** A column of sections at the left, each with an icon,
+  under a heading in accent-coloured capitals; the section shown is
+  lighter. Beside it the section's title, large and bold, and its
+  settings as rows on a band lighter than the page, the control at
+  the right.
+- **Signing in.** A box 700 × 440 points in the middle of the window,
+  near black (`#191a1e`): labels in small accent-coloured capitals,
+  fields on a grey (`#32353c`) with square corners, and the main button
+  a gradient from cyan to blue. Choosing an account (§4.1) is the same
+  box with a large heading and a tile 96 points square for each
+  account.
+- **Controls.** Corners are nearly square (3 points). The main buttons
+  are gradients: Play from a light to a darker green, other main
+  actions from cyan to blue; others are a flat grey-blue that lightens
+  under the pointer. States show as small coloured words in tinted
+  boxes (a job's state and kind, *Update*, *Running*, a setting's
+  source).
+
+The official client is dark only; ossteam follows the system's light or
+dark appearance (GUI-4), with a light palette of the same arrangement:
+light greys for the bars, the sidebar and the page, and the same blue
+and green.
 
 Two states replace the whole window content:
 
@@ -145,17 +204,26 @@ started are not shown.
 
 ### 4.1 Login
 
-Three parts:
+The page is a box in the middle of the window (§1.1), in one of two
+states:
 
-- **Accounts.** The accounts of `ListAccounts`, each with its persona
-  name and account name. Choosing one calls `SwitchAccount`. An account
-  whose token was rejected is not listed by the daemon; it logs in again
-  through the form.
-- **Sign in.** Two tabs. *Password*: account name, password and
-  "Remember me" (default on), sent with `LoginWithCredentials`. *QR
-  code*: `LoginWithQr`, then the QR code of each `LoginPrompt` with
+- **Choose an account.** Shown first when `ListAccounts` has accounts,
+  as at startup with no account signed in: a heading, a tile for each
+  account (its picture, large, and its persona name under it, and its
+  account name when the persona name differs) and a tile with a plus to
+  add one. Choosing an account calls `SwitchAccount`; the plus shows
+  the sign-in form, which has a back arrow to return. Arrows move
+  between the tiles, and Enter chooses. An account whose token was
+  rejected is not listed by the daemon; it logs in again through the
+  form.
+- **Sign in.** Shown first when there are no accounts, and after the
+  plus. Two columns: at the left the account name, the password,
+  "Remember me" (default on) and Sign in, sent with
+  `LoginWithCredentials`; at the right *Show QR code*, which calls
+  `LoginWithQr` and then shows the QR code of each `LoginPrompt` with
   `QR_URL`, with the text "Scan with the Steam mobile app". The code is
-  drawn from the URL in the GUI; it is never fetched.
+  drawn from the URL in the GUI; it is never fetched. The QR login
+  starts only when asked for, so the two never run at once.
 - **Steam Guard.** A `LoginPrompt` replaces the form with what it asks:
   a code field for `EMAIL_CODE` (naming `hint`'s domain) or
   `DEVICE_CODE`, sent with `SubmitGuardCode` and the prompt's kind; for
@@ -174,16 +242,19 @@ sent, and its buffer is zeroed (IPC-10).
 The apps of `ListApps`, top-level only; DLC appear on their parent's App
 page. The page is a sidebar and a main pane:
 
-- **The sidebar**: the search, the filters as two chips, *All apps*
-  with the number shown (it closes the App page and shows the grid),
-  the loading state, and the **list**: one row per app with its name,
-  in full colour when installed and faint when not, and a pill for what
+- **The sidebar**: *All apps* (it closes the App page and shows the
+  grid), the filters as two toggles, *Installed* and *Updates*, the
+  search, the loading state, and the **list** under a heading with the
+  number shown and the number of apps: one row per app with its name,
+  in full colour when installed and grey when not, and a pill for what
   it is doing: *Running*, the running job's percentage or another
   job's state, or *Update*.
 - **The main pane**: the **grid** of capsules, under a heading naming
-  the filter and the number of apps and of installed apps; or the App
-  page of the app chosen. Each capsule has the app's name under it and
-  the same pill as the list, over its top left corner.
+  the filter, with the number of apps and of installed apps; or the App
+  page of the app chosen. Each capsule is its art alone, with the same
+  pill as the list over its top left corner; until the art arrives, and
+  without art, the app's name stands in for it. The capsule chosen has
+  a ring, and its name shows as a tooltip.
 
 The list and the grid share one selection. In the list, the arrows,
 Home, End, Page Up and Page Down move it, and the App page of the
@@ -232,7 +303,7 @@ From `GetApp` and `GetLaunchOptions`, plus the app's jobs and running
 game from the store:
 
 - **Header:** `GetAsset{HERO}` across the main pane with `LOGO` over its
-  bottom left corner, the hero's lower part fading into the page;
+  bottom left corner, the hero's lower part fading into the bar under it;
   `HEADER` beside the name when the app has no hero; the name alone when
   neither exists. A small *All apps* button over its top left corner
   closes the page. These are asked for
@@ -241,11 +312,11 @@ game from the store:
   points high; the logo to fit in 320 × 140 points without being
   enlarged; the header to fill 460 × 215 points. The eight most
   recently drawn are kept, for every App page together.
-- **State and main action**, in a card under the header: the main
+- **State and main action**, in the bar under the header: the main
   action as a large button, a word on the state beside it, the size,
-  branch and build of an install, and at the right Verify and
-  Uninstall… (*Manage*). A chooser, the uninstall confirmation and an
-  error appear in the same card, under them. The rest of the page is
+  branch and build of an install in small capitals over their values,
+  and at the right Verify and Uninstall… (*Manage*). A chooser, the
+  uninstall confirmation and an error appear in a card under the bar. The rest of the page is
   two columns, the narrow one going under the wide one in a narrow
   window: *Launch* (the arguments), *DLC*, *Compatibility* and *Last
   run* in the wide one, *Details* in the narrow one, each a card.
@@ -294,11 +365,14 @@ focus goes to the sidebar's list.
 
 ### 4.4 Downloads
 
-The jobs of `ListJobs`. The running job, if there is one, is shown on
-its own above the others, larger: its name, a wide progress bar, its
-percentage, and its rate and time left. The other unfinished jobs are
-listed under *Up next*, and finished ones under *Completed*. Each line
-has the app's name and pills for the job's kind and state. Otherwise:
+The jobs of `ListJobs`. The page starts with a dark band (§1.1); the
+running job, if there is one, is shown in it, larger: the app's header
+image when there is one, its name, a wide progress bar and its
+percentage, and at the right its rate and time left; with none
+running, the band says so, and *Update all* is at its right. The other
+unfinished jobs are listed under *Up next*, and finished ones under
+*Completed*, each heading with its count. Each line has the app's name
+and pills for the job's kind and state. Otherwise:
 
 - **Queue:** unfinished jobs (`QUEUED`, `RUNNING`, `PAUSED`, `FAILED`) in
   the order the daemon runs them: priority, highest first, then creation
@@ -322,8 +396,8 @@ has the app's name and pills for the job's kind and state. Otherwise:
 
 ### 4.5 Settings
 
-A list of sections down the left; the one chosen is shown beside it,
-with a line on what it is for. A section that does not apply (Discovery
+A list of sections down the left, each with its icon; the one chosen is
+shown beside it, under its name and a line on what it is for. A section that does not apply (Discovery
 without `game_isolation`, Account without an account, Compatibility
 off Linux) is not listed. Sections:
 
@@ -359,17 +433,18 @@ A failed change shows the daemon's value again, with the message.
 ### 4.6 Account menu
 
 The active account's picture, persona name and state; the other remembered
-accounts (`SwitchAccount`); Add account (the Login page; starting a
+accounts (`SwitchAccount`); Add account (the Login page's sign-in form; starting a
 login there logs the active account off first, ipc.md §5.2); Log out.
 
 ### 4.7 Status bar
 
-The connection state with a coloured dot, the active account and
+The bar along the bottom of the window (§1.1). At the left the
+connection state with a coloured dot, the active account and
 whether it is logged on, a summary of unfinished jobs (the running job's
 app, a small progress bar, its percentage and rate, and how many more are
 queued, all of which opens the Downloads page; with none running, how
-many are queued, paused and failed), and the running games, each with
-Stop.
+many are queued, paused and failed) in the middle, with a download
+icon; and at the right the running games, each with Stop.
 
 ## 5. IPC additions
 

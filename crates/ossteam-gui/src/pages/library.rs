@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The Library page (`gui.md` §4.2).
+//! The Library page (`gui.md` §4.2): a sidebar with the search, the
+//! filters and the list of apps, beside either the grid of capsules or
+//! the App page of the app chosen.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -13,27 +15,41 @@ use ossteam_ui::text_field::TextField;
 use ossteam_ui::window::{Cx, Timer, ViewCx};
 
 use crate::bench::LibraryBench;
-use crate::gui::Gui;
+use crate::format;
+use crate::gui::{Gui, Page};
 use crate::model::{Asset, Model};
 use crate::store::LibraryQuery;
 use crate::theme::Palette;
 use crate::thumbnails::{Fit, Thumbnail};
-use crate::widgets::{self, El, SMALL, button, muted, switch, text_field};
+use crate::widgets::{
+    self, El, SEMIBOLD, SMALL, Tone, badge, chip, empty_state, muted, page_title, pill, text_field,
+};
 
-const CONTEXT: &str = "Library";
+const LIST_CONTEXT: &str = "LibraryList";
+const GRID_CONTEXT: &str = "LibraryGrid";
 /// The search waits this long after the last key press (§4.2).
 const SEARCH_DELAY: Duration = Duration::from_millis(150);
+/// An app the arrows chose in the list opens once they rest this long.
+const OPEN_DELAY: Duration = Duration::from_millis(150);
+pub const SIDEBAR_WIDTH: f32 = 300.0;
 /// Capsules are 600 × 900 images.
-pub const CELL_WIDTH: f32 = 150.0;
-pub const CELL_HEIGHT: f32 = 225.0;
-pub const GAP: f32 = 16.0;
-/// The page's padding, each side.
-const PAD: f32 = 24.0;
-/// The selection's border around a capsule.
+pub const ART_WIDTH: f32 = 160.0;
+pub const ART_HEIGHT: f32 = 240.0;
+/// Around a capsule: its selection, and its name under it.
+const CELL_PAD: f32 = 6.0;
+const NAME_HEIGHT: f32 = 28.0;
+pub const CELL_WIDTH: f32 = ART_WIDTH + 2.0 * CELL_PAD;
+pub const CELL_HEIGHT: f32 = ART_HEIGHT + NAME_HEIGHT + 2.0 * CELL_PAD;
+pub const GAP: f32 = 12.0;
+/// The grid's padding, each side.
+const PAD: f32 = 28.0;
+/// The selection's border around a capsule's art.
 const BORDER: f32 = 2.0;
-pub const LIST_ROW: f32 = 36.0;
-/// The rows Page Up and Page Down move by.
-const PAGE_ROWS: usize = 4;
+pub const LIST_ROW: f32 = 34.0;
+/// The rows Page Up and Page Down move by in the grid; the list moves by
+/// [`LIST_PAGE`].
+const PAGE_ROWS: usize = 3;
+const LIST_PAGE: usize = 12;
 
 #[derive(Clone, Debug)]
 struct SelectLeft;
@@ -55,22 +71,27 @@ struct PageDown;
 struct Open;
 
 pub fn bindings() -> Vec<KeyBinding> {
-    let ctx = Some(CONTEXT);
-    vec![
-        KeyBinding::new("left", SelectLeft, ctx),
-        KeyBinding::new("right", SelectRight, ctx),
-        KeyBinding::new("up", SelectUp, ctx),
-        KeyBinding::new("down", SelectDown, ctx),
-        KeyBinding::new("home", SelectFirst, ctx),
-        KeyBinding::new("end", SelectLast, ctx),
-        KeyBinding::new("page_up", PageUp, ctx),
-        KeyBinding::new("page_down", PageDown, ctx),
-        KeyBinding::new("enter", Open, ctx),
-    ]
+    let mut b = Vec::new();
+    for ctx in [Some(LIST_CONTEXT), Some(GRID_CONTEXT)] {
+        b.extend([
+            KeyBinding::new("up", SelectUp, ctx),
+            KeyBinding::new("down", SelectDown, ctx),
+            KeyBinding::new("home", SelectFirst, ctx),
+            KeyBinding::new("end", SelectLast, ctx),
+            KeyBinding::new("page_up", PageUp, ctx),
+            KeyBinding::new("page_down", PageDown, ctx),
+            KeyBinding::new("enter", Open, ctx),
+        ]);
+    }
+    b.push(KeyBinding::new("left", SelectLeft, Some(GRID_CONTEXT)));
+    b.push(KeyBinding::new("right", SelectRight, Some(GRID_CONTEXT)));
+    b
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout {
+/// The two views of the apps: the sidebar's list and the grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pane {
+    #[default]
     Grid,
     List,
 }
@@ -79,12 +100,13 @@ pub struct LibraryPage {
     search: TextField,
     installed_only: bool,
     updates_only: bool,
-    pub layout: Layout,
-    /// The selected app, for the arrows, Enter and Ctrl-Enter (§6).
+    /// The selected app, for the arrows, Enter and Ctrl-Enter (§6); the
+    /// list and the grid share it.
     pub selected: Option<u32>,
-    /// The grid's and the list's: one scroll for whichever is shown.
-    pub scroll: ScrollHandle,
+    pub grid_scroll: ScrollHandle,
+    pub list_scroll: ScrollHandle,
     search_timer: Option<Timer>,
+    open_timer: Option<Timer>,
     /// Enter in the search: once the library answers it, its first app is
     /// selected, unless the one selected is among the results.
     select_first: bool,
@@ -95,22 +117,37 @@ pub struct LibraryPage {
 impl Default for LibraryPage {
     fn default() -> Self {
         Self {
-            search: TextField::new("Search the library", widgets::TEXT),
+            search: TextField::new("Search", widgets::TEXT),
             installed_only: false,
             updates_only: false,
-            layout: Layout::Grid,
             selected: None,
-            scroll: ScrollHandle::new(),
+            grid_scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
             search_timer: None,
+            open_timer: None,
             select_first: false,
             bench: LibraryBench::wanted(),
         }
     }
 }
 
-/// The grid or list; arrows move the selection while it has focus.
+impl LibraryPage {
+    pub fn scroll(&self, pane: Pane) -> &ScrollHandle {
+        match pane {
+            Pane::Grid => &self.grid_scroll,
+            Pane::List => &self.list_scroll,
+        }
+    }
+}
+
+/// The sidebar's list; arrows move the selection while it has focus.
 pub fn items_focus() -> FocusHandle {
     FocusHandle::named("library-items")
+}
+
+/// The grid, shown while no App page is.
+pub fn grid_focus() -> FocusHandle {
+    FocusHandle::named("library-grid")
 }
 
 pub fn search_focus() -> FocusHandle {
@@ -145,7 +182,8 @@ fn select_first_result(g: &mut Gui) {
         .is_some_and(|id| apps.iter().any(|&i| lib.apps[i].app_id == id));
     if !kept && let Some(&first) = apps.first() {
         g.library.selected = Some(lib.apps[first].app_id);
-        g.library.scroll.reveal_row(0);
+        g.library.list_scroll.reveal_row(0);
+        g.library.grid_scroll.reveal_row(0);
     }
 }
 
@@ -176,11 +214,16 @@ fn shown(g: &Gui, lib: &v1::ListAppsResponse) -> Rc<Vec<usize>> {
 
 /// Columns of the grid in a window `width` logical pixels wide.
 pub fn columns(width: f32) -> usize {
-    let width = width - 2.0 * PAD;
+    let width = width - SIDEBAR_WIDTH - 2.0 * PAD;
     ((width + GAP) / (CELL_WIDTH + GAP)).floor().max(1.0) as usize
 }
 
-fn move_selection(g: &mut Gui, cx: &mut Cx<Gui>, f: impl Fn(usize, usize, usize) -> usize) {
+fn move_selection(
+    g: &mut Gui,
+    cx: &mut Cx<Gui>,
+    pane: Pane,
+    f: impl Fn(usize, usize, usize) -> usize,
+) {
     let Some(lib) = g.model().and_then(|m| m.store.library.clone()) else {
         return;
     };
@@ -188,9 +231,10 @@ fn move_selection(g: &mut Gui, cx: &mut Cx<Gui>, f: impl Fn(usize, usize, usize)
     if apps.is_empty() {
         return;
     }
-    let cols = match g.library.layout {
-        Layout::Grid => columns(cx.viewport().0),
-        Layout::List => 1,
+    let grid_cols = columns(cx.viewport().0);
+    let cols = match pane {
+        Pane::Grid => grid_cols,
+        Pane::List => 1,
     };
     let current = g
         .library
@@ -200,70 +244,62 @@ fn move_selection(g: &mut Gui, cx: &mut Cx<Gui>, f: impl Fn(usize, usize, usize)
         Some(i) => f(i, cols, apps.len()).min(apps.len() - 1),
         None => 0,
     };
-    g.library.selected = Some(lib.apps[apps[next]].app_id);
-    g.library.scroll.reveal_row(next / cols);
-}
-
-fn open_selected(g: &mut Gui, cx: &mut Cx<Gui>) {
-    if let Some(id) = g.library.selected {
-        g.open_app(id, cx);
+    let id = lib.apps[apps[next]].app_id;
+    let changed = g.library.selected != Some(id);
+    g.library.selected = Some(id);
+    g.library.list_scroll.reveal_row(next);
+    g.library.grid_scroll.reveal_row(next / grid_cols);
+    // In the list, the page beside it follows the selection once the
+    // arrows rest.
+    if pane == Pane::List && changed {
+        g.library.open_timer = Some(cx.after(OPEN_DELAY, move |g: &mut Gui, cx| {
+            g.library.open_timer = None;
+            // Not if the window went to another page meanwhile.
+            let here = g.page == Page::Library && !g.showing_login();
+            if here
+                && g.library.selected == Some(id)
+                && g.app.as_ref().is_none_or(|a| a.app_id != id)
+            {
+                g.open_app(id, false, cx);
+            }
+        }));
     }
 }
 
-fn open(g: &mut Gui, cx: &mut Cx<Gui>, app_id: u32) {
-    g.library.selected = Some(app_id);
-    g.open_app(app_id, cx);
+/// Enter: the selected app's page, with the focus.
+fn open_selected(g: &mut Gui, cx: &mut Cx<Gui>) {
+    g.library.open_timer = None;
+    if let Some(id) = g.library.selected {
+        if g.app.as_ref().is_some_and(|a| a.app_id == id) {
+            cx.focus_from_keyboard(super::app::page_focus());
+        } else {
+            g.open_app(id, true, cx);
+        }
+    }
 }
 
-fn toolbar(g: &Gui, p: Palette, cx: &ViewCx) -> El {
-    let page = &g.library;
-    panel()
-        .row()
-        .align(Align::Center)
-        .gap(12.0)
-        .child(
-            text_field(p, cx, search_focus(), |g: &mut Gui| &mut g.library.search)
-                .width(280.0)
-                .on_change(|g, cx| {
-                    g.library.search_timer = Some(cx.after(SEARCH_DELAY, |g, _| query_now(g)));
-                })
-                .on_submit(|g, cx| {
-                    query_now(g);
-                    g.library.select_first = true;
-                    cx.focus_from_keyboard(items_focus());
-                }),
-        )
-        .child(
-            switch(p, "installed-only", "Installed", page.installed_only).on_toggle(|g, _| {
-                g.library.installed_only = !g.library.installed_only;
-                query_now(g);
-            }),
-        )
-        .child(
-            switch(p, "updates-only", "Updates", page.updates_only)
-                .on_toggle(|g, _| g.library.updates_only = !g.library.updates_only),
-        )
-        .child(panel().grow())
-        .child(
-            button(p, "layout-grid", "Grid")
-                .ghost()
-                .selected(page.layout == Layout::Grid)
-                .on_click(|g, _| g.library.layout = Layout::Grid),
-        )
-        .child(
-            button(p, "layout-list", "List")
-                .ghost()
-                .selected(page.layout == Layout::List)
-                .on_click(|g, _| g.library.layout = Layout::List),
-        )
+/// A click on an app in the list: its page opens and the list keeps the
+/// focus, so the arrows go on from there.
+fn clicked_in_list(g: &mut Gui, cx: &mut Cx<Gui>, app_id: u32) {
+    g.library.selected = Some(app_id);
+    g.library.open_timer = None;
+    if g.app.as_ref().is_none_or(|a| a.app_id != app_id) {
+        g.open_app(app_id, false, cx);
+    }
+    cx.focus(items_focus());
+}
+
+fn clicked_in_grid(g: &mut Gui, cx: &mut Cx<Gui>, app_id: u32) {
+    g.library.selected = Some(app_id);
+    g.open_app(app_id, true, cx);
 }
 
 /// The loading state and packages without info (§4.2).
 fn status_line(lib: &v1::ListAppsResponse, p: Palette) -> Option<El> {
-    let mut parts = panel().row().gap(12.0);
+    let mut parts = panel().gap(4.0).pad_xy(16.0, 0.0).font_size(SMALL);
     let mut any = false;
     if !lib.complete {
-        parts = parts.child(muted(p, "The library is still loading."));
+        parts = parts.child(text("The library is still loading.").text_color(p.muted));
         any = true;
     }
     if !lib.packages_without_info.is_empty() {
@@ -276,7 +312,8 @@ fn status_line(lib: &v1::ListAppsResponse, p: Palette) -> Option<El> {
         let n = lib.packages_without_info.len();
         let words = format!("{n} package{} without info", if n == 1 { "" } else { "s" });
         parts = parts.child(
-            muted(p, words)
+            text(words)
+                .text_color(p.muted)
                 .id("packages-without-info")
                 .tooltip(format!("Packages: {ids}")),
         );
@@ -294,6 +331,210 @@ fn name(a: &v1::AppSummary) -> String {
     }
 }
 
+/// What an app is doing, for its row and its capsule: running, a job's
+/// progress or state, or an update waiting.
+fn activity(m: &Model, a: &v1::AppSummary) -> Option<(String, Tone)> {
+    let store = &m.store;
+    if store.running.contains_key(&a.app_id) {
+        return Some(("Running".to_owned(), Tone::Success));
+    }
+    if let Some(j) = store.unfinished_job(a.app_id) {
+        let words = match j.state() {
+            v1::JobState::Running => j
+                .progress
+                .as_ref()
+                .and_then(format::fraction)
+                .map(|f| format!("{:.0}%", f * 100.))
+                .unwrap_or_else(|| format::kind(j.kind()).to_owned()),
+            s => format::state(s).to_owned(),
+        };
+        let tone = if j.state() == v1::JobState::Failed {
+            Tone::Error
+        } else {
+            Tone::Accent
+        };
+        return Some((words, tone));
+    }
+    a.update_available
+        .then(|| ("Update".to_owned(), Tone::Warning))
+}
+
+fn sidebar(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx) -> El {
+    let page = &g.library;
+    let apps = lib.map(|l| shown(g, l));
+    let count = apps.as_ref().map_or(0, |a| a.len());
+    let search = text_field(p, cx, search_focus(), |g: &mut Gui| &mut g.library.search)
+        .fill_width()
+        .on_change(|g, cx| {
+            g.library.search_timer = Some(cx.after(SEARCH_DELAY, |g, _| query_now(g)));
+        })
+        .on_submit(|g, cx| {
+            query_now(g);
+            g.library.select_first = true;
+            cx.focus_from_keyboard(items_focus());
+        });
+    let filters = panel()
+        .row()
+        .gap(6.0)
+        .child(chip(
+            p,
+            "installed-only",
+            "Installed",
+            page.installed_only,
+            |g, _| {
+                g.library.installed_only = !g.library.installed_only;
+                query_now(g);
+            },
+        ))
+        .child(chip(
+            p,
+            "updates-only",
+            "Updates",
+            page.updates_only,
+            |g, _| {
+                g.library.updates_only = !g.library.updates_only;
+            },
+        ));
+    let home_selected = g.app.is_none();
+    let hover = p.hover;
+    let home = panel()
+        .id("library-home")
+        .focus(FocusHandle::named("library-home"))
+        .tab_stop(true)
+        .row()
+        .align(Align::Center)
+        .gap(8.0)
+        .height(LIST_ROW)
+        .margin(Edges {
+            left: 8.0,
+            right: 8.0,
+            ..Edges::default()
+        })
+        .pad_xy(10.0, 0.0)
+        .radius(widgets::RADIUS)
+        .border(2.0, Color::TRANSPARENT)
+        .font_size(widgets::TEXT)
+        .font_weight(SEMIBOLD)
+        .cursor(CursorIcon::Pointer)
+        .when(home_selected, |d| d.background(p.selection))
+        .when(!home_selected, |d| {
+            d.hover_style(move |s| s.background(hover))
+        })
+        .focus_style(move |s| s.border_color(p.focus_ring))
+        .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| g.back_to_library(cx))
+        .child(text("All apps").grow())
+        .child(text(count.to_string()).font_size(SMALL).text_color(p.muted));
+    let ring = p.focus_ring;
+    let body: El = match apps {
+        None => panel().pad(16.0).child(muted(p, "Reading the library…")),
+        Some(apps) if apps.is_empty() => panel().pad(16.0).child(muted(p, "No apps match.")),
+        Some(apps) => app_list(apps, &page.list_scroll),
+    };
+    panel()
+        .width(SIDEBAR_WIDTH)
+        .no_shrink()
+        .fill_height()
+        .background(p.chrome)
+        .border_sides(
+            Edges {
+                right: 1.0,
+                ..Edges::default()
+            },
+            p.border,
+        )
+        .child(panel().gap(10.0).pad(12.0).child(search).child(filters))
+        .child(home)
+        .when_some(lib.and_then(|l| status_line(l, p)), |d, s| {
+            d.child(panel().pad_xy(0.0, 6.0).child(s))
+        })
+        .child(
+            panel()
+                .id("library-items")
+                .focus(items_focus())
+                .tab_stop(true)
+                .key_context(LIST_CONTEXT)
+                .on_action(|g: &mut Gui, _: &SelectUp, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |i, _, _| i.saturating_sub(1))
+                })
+                .on_action(|g: &mut Gui, _: &SelectDown, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |i, _, _| i + 1)
+                })
+                .on_action(|g: &mut Gui, _: &SelectFirst, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |_, _, _| 0)
+                })
+                .on_action(|g: &mut Gui, _: &SelectLast, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |_, _, n| n - 1)
+                })
+                .on_action(|g: &mut Gui, _: &PageUp, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |i, _, _| i.saturating_sub(LIST_PAGE))
+                })
+                .on_action(|g: &mut Gui, _: &PageDown, cx: &mut Cx<Gui>| {
+                    move_selection(g, cx, Pane::List, |i, _, _| i + LIST_PAGE)
+                })
+                .on_action(|g: &mut Gui, _: &Open, cx: &mut Cx<Gui>| open_selected(g, cx))
+                .grow()
+                .min_height(0.0)
+                .margin(Edges {
+                    top: 4.0,
+                    left: 4.0,
+                    right: 4.0,
+                    bottom: 4.0,
+                })
+                .pad(2.0)
+                .radius(8.0)
+                .border(2.0, Color::TRANSPARENT)
+                .focus_style(move |s| s.border_color(ring))
+                .child(body),
+        )
+}
+
+fn app_list(apps: Rc<Vec<usize>>, scroll: &ScrollHandle) -> El {
+    list(scroll, apps.len(), move |g: &Gui, i, cx: &ViewCx| {
+        let p = Palette::for_view(cx);
+        let (Some(m), Some(a)) = (
+            g.model(),
+            g.model()
+                .and_then(|m| m.store.library.as_ref())
+                .and_then(|lib| lib.apps.get(apps[i])),
+        ) else {
+            return panel().height(LIST_ROW);
+        };
+        let id = a.app_id;
+        let selected = g.library.selected == Some(id);
+        let open = g.app.as_ref().is_some_and(|x| x.app_id == id);
+        let hover = p.hover;
+        let colour = if a.installed || selected {
+            p.text
+        } else {
+            p.faint
+        };
+        panel()
+            .id(("library-row", u64::from(id)))
+            .height(LIST_ROW)
+            .row()
+            .align(Align::Center)
+            .gap(8.0)
+            .pad_xy(10.0, 0.0)
+            .radius(widgets::RADIUS)
+            .cursor(CursorIcon::Pointer)
+            .when(selected, |d| d.background(p.selection))
+            .when(!selected, |d| d.hover_style(move |s| s.background(hover)))
+            .on_click(move |g, cx| clicked_in_list(g, cx, id))
+            .child(
+                text(name(a))
+                    .grow()
+                    .min_width(0.0)
+                    .clip()
+                    .nowrap()
+                    .font_size(widgets::TEXT)
+                    .font_weight(if open { SEMIBOLD } else { 400 })
+                    .text_color(colour),
+            )
+            .when_some(activity(m, a), |d, (w, tone)| d.child(pill(p, w, tone)))
+    })
+    .fill()
+}
+
 fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, scale: f32) -> El {
     let id = a.app_id;
     let asset = if a.has_info {
@@ -301,8 +542,8 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
     } else {
         Asset::Missing
     };
-    // The image fills the cell inside its border.
-    let inner = (CELL_WIDTH - 2.0 * BORDER, CELL_HEIGHT - 2.0 * BORDER);
+    // The image fills the art box inside its border.
+    let inner = (ART_WIDTH - 2.0 * BORDER, ART_HEIGHT - 2.0 * BORDER);
     let image_now = match asset {
         Asset::Ready(path) => {
             let size = (
@@ -314,20 +555,41 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
         Asset::Waiting => Thumbnail::Loading,
         Asset::Missing => Thumbnail::Failed,
     };
-    let body = match image_now {
-        Thumbnail::Ready(img) => image(img).radius(4.0),
+    let art_body = match image_now {
+        Thumbnail::Ready(img) => image(img).radius(6.0),
         Thumbnail::Loading | Thumbnail::Failed => panel()
             .fill()
-            .pad(8.0)
-            .justify(Justify::End)
-            .font_size(widgets::TEXT)
+            .pad(14.0)
+            .justify(Justify::Center)
+            .align(Align::Center)
+            .font_size(widgets::HEADING)
+            .font_weight(SEMIBOLD)
+            .text_color(p.muted)
             .child(text(name(a))),
     };
-    panel()
-        .id(("capsule", u64::from(id)))
-        .size(CELL_WIDTH, CELL_HEIGHT)
+    let badge_el = activity(m, a).map(|(w, tone)| {
+        let bg = match tone {
+            Tone::Success => p.success,
+            Tone::Warning => p.warning,
+            Tone::Error => p.error,
+            _ => p.accent,
+        };
+        // The dark palette's warning is a light yellow.
+        let fg = if tone == Tone::Warning && p.dark {
+            0x1b1300
+        } else {
+            0xffffff
+        };
+        badge(w, bg, Color::rgb(fg)).absolute().inset(Edges {
+            top: Length::Px(8.0),
+            left: Length::Px(8.0),
+            ..Edges::all(Length::Auto)
+        })
+    });
+    let art = panel()
+        .size(ART_WIDTH, ART_HEIGHT)
         .no_shrink()
-        .radius(6.0)
+        .radius(8.0)
         .clip()
         .background(p.surface_raised)
         .border(
@@ -338,25 +600,31 @@ fn capsule(g: &Gui, m: &Model, a: &v1::AppSummary, selected: bool, p: Palette, s
                 Color::TRANSPARENT
             },
         )
+        .child(art_body)
+        .when_some(badge_el, |d, b| d.child(b));
+    let hover = p.hover;
+    panel()
+        .id(("capsule", u64::from(id)))
+        .size(CELL_WIDTH, CELL_HEIGHT)
+        .no_shrink()
+        .pad(CELL_PAD)
+        .gap(6.0)
+        .radius(12.0)
         .cursor(CursorIcon::Pointer)
-        .on_click(move |g, cx| open(g, cx, id))
-        .child(body)
-        .when(a.update_available, |d| {
-            d.child(
-                text("Update")
-                    .absolute()
-                    .inset(Edges {
-                        top: Length::Px(4.0),
-                        right: Length::Px(4.0),
-                        ..Edges::all(Length::Auto)
-                    })
-                    .pad_xy(4.0, 0.0)
-                    .radius(3.0)
-                    .background(p.accent)
-                    .text_color(p.on_accent)
-                    .font_size(SMALL),
-            )
-        })
+        .when(selected, |d| d.background(p.selection))
+        .when(!selected, |d| d.hover_style(move |s| s.background(hover)))
+        .on_click(move |g, cx| clicked_in_grid(g, cx, id))
+        .child(art)
+        .child(
+            text(name(a))
+                .width(ART_WIDTH)
+                .clip()
+                .nowrap()
+                .pad_xy(2.0, 0.0)
+                .font_size(13.0)
+                .font_weight(500)
+                .text_color(if a.installed { p.text } else { p.muted }),
+        )
 }
 
 fn grid(apps: Rc<Vec<usize>>, cols: usize, scroll: &ScrollHandle) -> El {
@@ -381,105 +649,95 @@ fn grid(apps: Rc<Vec<usize>>, cols: usize, scroll: &ScrollHandle) -> El {
     .fill()
 }
 
-fn app_list(apps: Rc<Vec<usize>>, scroll: &ScrollHandle) -> El {
-    list(scroll, apps.len(), move |g: &Gui, i, cx: &ViewCx| {
-        let p = Palette::for_view(cx);
-        let Some(a) = g
-            .model()
-            .and_then(|m| m.store.library.as_ref())
-            .and_then(|lib| lib.apps.get(apps[i]))
-        else {
-            return panel().height(LIST_ROW);
-        };
-        let id = a.app_id;
-        let state = if a.update_available {
-            "update available"
-        } else if a.installed {
-            "installed"
-        } else {
-            ""
-        };
-        let hover = p.surface_raised;
-        panel()
-            .id(("library-row", u64::from(id)))
-            .height(LIST_ROW)
-            .row()
-            .align(Align::Center)
-            .gap(12.0)
-            .pad_xy(8.0, 0.0)
-            .radius(6.0)
-            .cursor(CursorIcon::Pointer)
-            .when(g.library.selected == Some(id), |d| {
-                d.background(p.selection)
-            })
-            .hover_style(move |s| s.background(hover))
-            .on_click(move |g, cx| open(g, cx, id))
-            .child(text(name(a)).grow().nowrap().font_size(widgets::TEXT))
-            .child(text(state).font_size(SMALL).text_color(p.muted))
-    })
-    .fill()
-}
-
-pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
-    let lib = m.store.library.clone();
-    // A message stands clear of the focus ring around the items.
-    let message = |words: &'static str| panel().pad(8.0).child(muted(p, words));
-    let body: El = match &lib {
-        None => message("Reading the library…"),
-        Some(lib) => {
-            let apps = shown(g, lib);
-            if apps.is_empty() {
-                message("No apps match.")
-            } else {
-                match g.library.layout {
-                    Layout::Grid => grid(apps, columns(cx.width), &g.library.scroll),
-                    Layout::List => app_list(apps, &g.library.scroll),
-                }
-            }
-        }
+/// The grid of capsules, shown beside the sidebar while no App page is.
+fn home(g: &Gui, lib: Option<&v1::ListAppsResponse>, p: Palette, cx: &ViewCx) -> El {
+    let apps = lib.map(|l| shown(g, l));
+    let n = apps.as_ref().map_or(0, |a| a.len());
+    let heading = match (g.library.installed_only, g.library.updates_only) {
+        (_, true) => "Updates",
+        (true, false) => "Installed",
+        (false, false) => "All apps",
     };
-    let status = lib.as_deref().and_then(|l| status_line(l, p));
+    let installed = lib.map_or(0, |l| l.apps.iter().filter(|a| a.installed).count());
+    let sub = lib.map(|_| {
+        format!(
+            "{n} app{}, {installed} installed",
+            if n == 1 { "" } else { "s" }
+        )
+    });
+    let body: El = match apps {
+        None => empty_state(p, "Reading the library…", "ossteamd is listing the apps."),
+        Some(apps) if apps.is_empty() => {
+            let detail = if g.library.search.text().is_empty() {
+                "Turn a filter off to see more."
+            } else {
+                "Nothing matches the search."
+            };
+            empty_state(p, "No apps match", detail)
+        }
+        Some(apps) => grid(apps, columns(cx.width), &g.library.grid_scroll),
+    };
     let ring = p.focus_ring;
     panel()
         .fill()
-        .gap(12.0)
-        .pad(PAD)
-        .child(toolbar(g, p, cx))
-        .when_some(status, |d, s| d.child(s))
+        .gap(16.0)
+        .padding(Edges {
+            top: 24.0,
+            left: PAD - 4.0,
+            right: PAD - 4.0,
+            bottom: 0.0,
+        })
         .child(
             panel()
-                .id("library-items")
-                .focus(items_focus())
+                .row()
+                .align(Align::End)
+                .pad_xy(4.0, 0.0)
+                .child(page_title(p, heading, sub)),
+        )
+        .child(
+            panel()
+                .id("library-grid")
+                .focus(grid_focus())
                 .tab_stop(true)
-                .key_context(CONTEXT)
+                .key_context(GRID_CONTEXT)
                 .on_action(|g: &mut Gui, _: &SelectLeft, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, _, _| i.saturating_sub(1))
+                    move_selection(g, cx, Pane::Grid, |i, _, _| i.saturating_sub(1))
                 })
                 .on_action(|g: &mut Gui, _: &SelectRight, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, _, _| i + 1)
+                    move_selection(g, cx, Pane::Grid, |i, _, _| i + 1)
                 })
                 .on_action(|g: &mut Gui, _: &SelectUp, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, cols, _| i.saturating_sub(cols))
+                    move_selection(g, cx, Pane::Grid, |i, cols, _| i.saturating_sub(cols))
                 })
                 .on_action(|g: &mut Gui, _: &SelectDown, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, cols, n| if i + cols < n { i + cols } else { i })
+                    move_selection(
+                        g,
+                        cx,
+                        Pane::Grid,
+                        |i, cols, n| {
+                            if i + cols < n { i + cols } else { i }
+                        },
+                    )
                 })
                 .on_action(|g: &mut Gui, _: &SelectFirst, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |_, _, _| 0)
+                    move_selection(g, cx, Pane::Grid, |_, _, _| 0)
                 })
                 .on_action(|g: &mut Gui, _: &SelectLast, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |_, _, n| n - 1)
+                    move_selection(g, cx, Pane::Grid, |_, _, n| n - 1)
                 })
                 .on_action(|g: &mut Gui, _: &PageUp, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, cols, _| i.saturating_sub(cols * PAGE_ROWS))
+                    move_selection(g, cx, Pane::Grid, |i, cols, _| {
+                        i.saturating_sub(cols * PAGE_ROWS)
+                    })
                 })
                 .on_action(|g: &mut Gui, _: &PageDown, cx: &mut Cx<Gui>| {
-                    move_selection(g, cx, |i, cols, _| i + cols * PAGE_ROWS)
+                    move_selection(g, cx, Pane::Grid, |i, cols, _| i + cols * PAGE_ROWS)
                 })
                 .on_action(|g: &mut Gui, _: &Open, cx: &mut Cx<Gui>| open_selected(g, cx))
                 .grow()
                 .min_height(0.0)
-                .radius(6.0)
+                .pad(2.0)
+                .radius(12.0)
                 .border(2.0, Color::TRANSPARENT)
                 .focus_style(move |s| s.border_color(ring))
                 .child(body),
@@ -490,6 +748,19 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
         )
 }
 
+pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
+    let lib = m.store.library.clone();
+    let main: El = match &g.app {
+        Some(app) => super::app::view(g, m, app, p, cx),
+        None => home(g, lib.as_deref(), p, cx),
+    };
+    panel()
+        .row()
+        .fill()
+        .child(sidebar(g, lib.as_deref(), p, cx))
+        .child(panel().grow().min_width(0.0).fill_height().child(main))
+}
+
 /// The capsules a library shows, in the order shown, for the bench.
 pub fn shown_count(g: &Gui) -> usize {
     g.model()
@@ -497,10 +768,10 @@ pub fn shown_count(g: &Gui) -> usize {
         .map_or(0, |lib| shown(g, lib).len())
 }
 
-/// The scroll's step for one row of the layout shown.
-pub fn row_height(layout: Layout) -> f32 {
-    match layout {
-        Layout::Grid => CELL_HEIGHT + GAP,
-        Layout::List => LIST_ROW,
+/// The scroll's step for one row of a pane.
+pub fn row_height(pane: Pane) -> f32 {
+    match pane {
+        Pane::Grid => CELL_HEIGHT + GAP,
+        Pane::List => LIST_ROW,
     }
 }

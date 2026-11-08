@@ -52,7 +52,7 @@ These come from the maintainer. Don't trade them away for convenience.
 - [Windows under Wine](AGENTS/testing/windows-wine.md) — cross-check, run tests under Wine, GUI runs in a scratch prefix with fonts, what Wine can't show
 - [Bench tests](AGENTS/testing/bench-tests.md) — the 10k-app library and gui_states with its test logins
 - [Idle wakeups](AGENTS/testing/idle-wakeups.md) — count `voluntary_ctxt_switches` per thread
-- [Driving the GUI by keyboard](AGENTS/testing/gui-keyboard-driving.md) — `wtype`, tab order, `XDG_RUNTIME_DIR`
+- [Driving the GUI by keyboard](AGENTS/testing/gui-keyboard-driving.md) — `wtype`, tab order, `XDG_RUNTIME_DIR`, the light palette on a headless sway
 - [Wayland scale tests](AGENTS/testing/wayland-scale-tests.md) — headless sway and `swaymsg` with `SWAYSOCK` set
 - [Input on headless sway](AGENTS/testing/headless-sway-input.md) — wtype's lost first key, IME with `wayland_ime`, Xwayland keymaps, clipboard tools, portals on a private bus with `fake_portal.py`
 - [Daemon autostart](AGENTS/testing/daemon-autostart.md) — `--no-autostart status` only looks
@@ -61,7 +61,7 @@ These come from the maintainer. Don't trade them away for convenience.
 
 - [Project](AGENTS/project.md) — what ossteam is and where the spec, runbooks and ADRs live
 - [Research sources](AGENTS/research-sources.md) — outside sources, and which are facts-only
-- [GUI focus](AGENTS/gui/focus.md) — named focus handles, shared ids, the page focus, reveal and page scrolling
+- [GUI focus](AGENTS/gui/focus.md) — named focus handles, shared ids, the page focus, the sidebar list beside the App page, reveal and page scrolling
 - [ossteam-ui runtime](AGENTS/gui/ossteam-ui-runtime.md) — pre_present_notify only before a present, clipboard dropped before winit's connection, scrolled layers are damage, font fallback maps every face it tries, the gallery example
 - [GUI lost keyboard focus](AGENTS/gui/lost-keyboard-focus.md) — seen once; check compositor focus first
 - [Portal over D-Bus](AGENTS/gui/portal-dbus.md) — our own blocking D-Bus client; match before the call; Settings v1; don't bring zbus back

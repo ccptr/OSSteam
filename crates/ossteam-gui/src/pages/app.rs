@@ -25,15 +25,15 @@ use crate::store::Read;
 use crate::theme::Palette;
 use crate::thumbnails::{Fit, Thumbnail};
 use crate::widgets::{
-    self, El, SMALL, button, choice, error_text, group, muted, row, scrolling_page, section,
-    switch, text_field,
+    self, El, SMALL, button, choice, error_text, muted, row, scrolling_page, section, switch,
+    text_field,
 };
 
 const CONTEXT: &str = "AppPage";
 
 /// Artwork kept decoded, for every App page together (§4.3).
 pub const ARTWORK_KEPT: usize = 8;
-const HERO_HEIGHT: f32 = 240.0;
+const HERO_HEIGHT: f32 = 320.0;
 /// The hero is decoded for the window's width rounded up to this, so
 /// that resizing the window does not decode it again at every step.
 const HERO_WIDTH_STEP: u32 = 64;
@@ -392,15 +392,41 @@ fn decoded(g: &Gui, path: &Arc<Path>, size: (u32, u32), fit: Fit) -> Option<Arc<
     }
 }
 
-/// The hero with the logo over it; without a hero, the header image;
-/// without either, the name (§4.3). The logo is asked for only once the
-/// hero shows, the header image only once there is no hero.
+/// The hero with the logo over it, fading into the page; without a hero,
+/// the header image beside the name; without either, the name (§4.3).
+/// The logo is asked for only once the hero shows, the header image only
+/// once there is no hero.
 fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, cx: &ViewCx) -> El {
     let scale = cx.scale;
     let high_dpi = scale > 1.0;
     let device = |points: f32| (points * scale).round() as u32;
-    let title = text(name.to_owned()).font_size(24.0);
+    let title = || {
+        text(name.to_owned())
+            .font_size(widgets::DISPLAY)
+            .font_weight(widgets::BOLD)
+    };
+    let back = button(p, "back", "‹ All apps")
+        .secondary()
+        .small()
+        .tooltip("Back to the library (Escape)")
+        .on_click(|g, cx| g.back_to_library(cx));
+    let corner = |e: El, left: f32, top: Option<f32>, bottom: Option<f32>| {
+        e.absolute().inset(Edges {
+            left: Length::Px(left),
+            top: top.map_or(Length::Auto, Length::Px),
+            bottom: bottom.map_or(Length::Auto, Length::Px),
+            right: Length::Auto,
+        })
+    };
     let hero = has_info.then(|| m.asset(id, AssetKind::Hero, high_dpi));
+    let banner = |height: f32| {
+        panel()
+            .fill_width()
+            .height(height)
+            .no_shrink()
+            .clip()
+            .background(p.chrome)
+    };
     match hero {
         Some(Asset::Ready(hero)) => {
             let width = device(cx.width).div_ceil(HERO_WIDTH_STEP) * HERO_WIDTH_STEP;
@@ -417,24 +443,23 @@ fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, c
             };
             let over: El = match logo {
                 Some(logo) => image(logo),
-                None => panel()
-                    .pad_xy(8.0, 2.0)
-                    .radius(6.0)
-                    .background(p.surface.with_alpha(0.8))
-                    .child(title),
+                None => title(),
             };
-            panel()
-                .fill_width()
-                .height(HERO_HEIGHT)
-                .radius(8.0)
-                .clip()
-                .background(p.surface_raised)
-                .when_some(hero, |d, hero| d.child(image(hero).fill().radius(8.0)))
-                .child(over.absolute().inset(Edges {
-                    left: Length::Px(24.0),
-                    bottom: Length::Px(24.0),
-                    ..Edges::all(Length::Auto)
-                }))
+            banner(HERO_HEIGHT)
+                .when_some(hero, |d, hero| d.child(image(hero).fill()))
+                .child(
+                    widgets::fade(p.background, 1.0)
+                        .absolute()
+                        .fill_width()
+                        .height(HERO_HEIGHT * 0.6)
+                        .inset(Edges {
+                            left: Length::Px(0.0),
+                            bottom: Length::Px(0.0),
+                            ..Edges::all(Length::Auto)
+                        }),
+                )
+                .child(corner(over, 32.0, None, Some(20.0)))
+                .child(corner(back.into(), 20.0, Some(16.0), None))
         }
         Some(Asset::Missing) => {
             let header = match m.asset(id, AssetKind::Header, high_dpi) {
@@ -446,31 +471,64 @@ fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, c
                 ),
                 _ => None,
             };
-            match header {
-                Some(header) => panel()
-                    .gap(8.0)
-                    .child(
+            let row = panel()
+                .row()
+                .align(Align::End)
+                .gap(28.0)
+                .padding(Edges {
+                    top: 60.0,
+                    left: 32.0,
+                    right: 32.0,
+                    bottom: 24.0,
+                })
+                .when_some(header, |d, header| {
+                    d.child(
                         panel()
                             .size(HEADER_SIZE.0, HEADER_SIZE.1)
-                            .radius(8.0)
+                            .no_shrink()
+                            .radius(widgets::CARD_RADIUS)
                             .clip()
-                            .child(image(header).fill().radius(8.0)),
+                            .child(image(header).fill().radius(widgets::CARD_RADIUS)),
                     )
-                    .child(title),
-                None => title,
-            }
+                })
+                .child(title().grow().min_width(0.0));
+            panel()
+                .fill_width()
+                .no_shrink()
+                .background(p.chrome)
+                .child(row)
+                .child(corner(back.into(), 20.0, Some(16.0), None))
         }
-        _ => title,
+        _ => banner(160.0)
+            .child(corner(title(), 32.0, None, Some(24.0)))
+            .child(corner(back.into(), 20.0, Some(16.0), None)),
     }
 }
 
-/// The state and main action (§4.3).
+/// A word about the app's state beside the main action.
+fn state_words(p: Palette, heading: impl Into<String>, detail: Option<String>) -> El {
+    panel()
+        .gap(2.0)
+        .min_width(0.0)
+        .child(
+            text(heading)
+                .font_size(widgets::TEXT)
+                .font_weight(widgets::SEMIBOLD),
+        )
+        .when_some(detail, |d, s| {
+            d.child(text(s).font_size(SMALL).text_color(p.muted))
+        })
+}
+
+/// The state and main action (§4.3), with the facts of the install and
+/// Verify and Uninstall beside them, and below them what the action asks
+/// for: a chooser, a confirmation, an error.
 fn main(
     m: &Model,
     app: &AppPage,
     info: Option<&v1::GetAppResponse>,
     p: Palette,
-    cx: &ViewCx,
+    _cx: &ViewCx,
 ) -> El {
     let store = &m.store;
     let id = app.app_id;
@@ -481,22 +539,26 @@ fn main(
 
     // Play, Play anyway and Stop share an id, and so a focus handle: the
     // one that replaces another keeps the focus.
-    let mut out = group(p);
+    let mut bar = panel().row().wrap().align(Align::Center).gap(20.0);
+    let mut below: Option<El> = None;
     if running {
-        out = out.child(muted(p, "Running.")).child(
-            button(p, "play-stop", "Stop")
-                .danger()
-                .disabled(busy)
-                .on_click(|g, _| stop(g)),
-        );
+        bar = bar
+            .child(
+                button(p, "play-stop", "Stop")
+                    .danger()
+                    .large()
+                    .disabled(busy)
+                    .on_click(|g, _| stop(g)),
+            )
+            .child(state_words(p, "Running", None));
     } else if let Some(job) = job {
-        out = out.child(job_row(m, job, None, p));
+        below = Some(job_row(m, job, None, p));
     } else if let Some(i) = installed {
-        let mut buttons = panel().row().gap(8.0);
         if i.update_available {
-            buttons = buttons
+            bar = bar
                 .child(
                     button(p, "update", "Update")
+                        .large()
                         .disabled(busy)
                         .on_click(|g, _| update(g)),
                 )
@@ -510,42 +572,80 @@ fn main(
                             }
                             play(g, cx);
                         }),
-                );
+                )
+                .child(state_words(
+                    p,
+                    "Update available",
+                    Some("Steam has a newer build of this branch.".to_owned()),
+                ));
         } else {
             let label = if busy { "Launching…" } else { "Play" };
-            buttons = buttons.child(button(p, "play-stop", label).disabled(busy).on_click(play));
-        }
-        if busy && let Some(step) = store.launch_steps.get(&id) {
-            buttons = buttons.child(muted(p, step.clone()));
-        }
-        out = out
-            .when(i.update_available, |d| {
-                d.child(muted(p, "An update is available."))
-            })
-            .child(buttons)
-            .child(
-                text_field(p, cx, args_focus(), |g: &mut Gui| {
-                    &mut g.app.as_mut().expect("the App page is open").args
-                })
-                .width(420.0)
-                .on_submit(play),
-            );
-        if app.open == Chooser::Launch {
-            out = out.child(launch_chooser(m, app, p));
+            let step = busy.then(|| store.launch_steps.get(&id).cloned()).flatten();
+            bar = bar
+                .child(
+                    button(p, "play-stop", label)
+                        .success()
+                        .large()
+                        .disabled(busy)
+                        .on_click(play),
+                )
+                .child(state_words(
+                    p,
+                    if busy { "Starting" } else { "Ready to play" },
+                    step,
+                ));
         }
     } else if info.is_some() {
-        out = out.child(muted(p, "Not installed.")).child(
-            button(p, "install", "Install")
-                .disabled(busy)
-                .on_click(|g, cx| open_chooser(g, Chooser::Install, cx)),
-        );
-        if app.open == Chooser::Install {
-            out = out.child(install_chooser(m, app, info, p));
-        }
+        bar = bar
+            .child(
+                button(p, "install", "Install")
+                    .large()
+                    .disabled(busy)
+                    .on_click(|g, cx| open_chooser(g, Chooser::Install, cx)),
+            )
+            .child(state_words(p, "Not installed", None));
     } else {
-        out = out.child(muted(p, "Reading the app…"));
+        bar = bar.child(muted(p, "Reading the app…"));
     }
-    out.when_some(app.error.clone(), |d, e| d.child(error_text(p, e)))
+    if let Some(i) = installed {
+        bar = bar
+            .child(widgets::stat(p, "Size", format::size(i.size)))
+            .child(widgets::stat(p, "Branch", i.branch.clone()))
+            .child(widgets::stat(p, "Build", i.build_id.to_string()));
+    }
+    if let Some(info) = info
+        && info.installed.is_some()
+    {
+        bar = bar.child(panel().grow()).child(manage_buttons(app, p));
+    }
+    let chooser = match app.open {
+        Chooser::Install if installed.is_none() && info.is_some() => {
+            Some(install_chooser(m, app, info, p))
+        }
+        Chooser::Launch if installed.is_some() => Some(launch_chooser(m, app, p)),
+        Chooser::Uninstall => info.map(|i| uninstall_confirm(i, app, p)),
+        _ => None,
+    };
+    let job_shown = below.is_some();
+    widgets::card(p)
+        .pad(20.0)
+        .when(!job_shown || installed.is_some(), |d| d.child(bar))
+        .when_some(below, |d, b| d.child(b))
+        .when_some(chooser, |d, c| d.child(widgets::divider(p)).child(c))
+        .when_some(app.error.clone(), |d, e| d.child(error_text(p, e)))
+}
+
+/// The arguments added to a launch (§4.3).
+fn launch_card(p: Palette, cx: &ViewCx) -> El {
+    widgets::titled_card(p, "Launch").child(widgets::labelled(
+        p,
+        "Arguments added to the game's command line",
+        text_field(p, cx, args_focus(), |g: &mut Gui| {
+            &mut g.app.as_mut().expect("the App page is open").args
+        })
+        .fill_width()
+        .on_submit(play),
+    ))
 }
 
 /// A row of a confirm button and Cancel.
@@ -703,7 +803,7 @@ fn named_state(p: Palette, name: String, state: &str) -> El {
 }
 
 fn details(info: &v1::GetAppResponse, p: Palette) -> El {
-    let mut out = group(p);
+    let mut out = widgets::titled_card(p, "Details");
     if let Some(i) = &info.installed {
         out = out
             .child(row(p, "Path", i.path.clone()))
@@ -792,7 +892,7 @@ fn dlc(info: &v1::GetAppResponse, m: &Model, app: &AppPage, p: Palette) -> Optio
             )
     }));
     Some(
-        group(p)
+        widgets::titled_card(p, "DLC")
             .child(list)
             .when_some(app.dlc_error.clone(), |d, e| d.child(error_text(p, e))),
     )
@@ -845,7 +945,7 @@ fn compat(c: &v1::Compat, app: &AppPage, p: Palette) -> El {
         Some(t) => format!("{} ({})", tool_label(t), source_text(c.source())),
         None => "none, it runs natively".to_owned(),
     };
-    let mut out = group(p).child(row(p, "Tool", tool));
+    let mut out = widgets::titled_card(p, "Compatibility").child(row(p, "Tool", tool));
     if !c.chain.is_empty() {
         let chain = panel().children(c.chain.iter().map(|l| {
             let t = l.tool.as_ref().map(tool_label).unwrap_or_default();
@@ -892,59 +992,61 @@ fn compat(c: &v1::Compat, app: &AppPage, p: Palette) -> El {
         .when_some(app.compat_error.clone(), |d, e| d.child(error_text(p, e)))
 }
 
-fn manage(info: &v1::GetAppResponse, app: &AppPage, p: Palette) -> Option<El> {
-    info.installed.as_ref()?;
+/// Verify and Uninstall…, for an installed app.
+fn manage_buttons(app: &AppPage, p: Palette) -> El {
     let busy = app.busy;
-    let mut out = group(p).child(
-        panel()
-            .row()
-            .gap(8.0)
-            .child(
-                button(p, "verify", "Verify")
-                    .secondary()
-                    .disabled(busy)
-                    .on_click(|g, _| verify(g)),
-            )
-            .child(
-                button(p, "uninstall", "Uninstall…")
-                    .danger()
-                    .disabled(busy)
-                    .on_click(|g, cx| {
-                        if g.app.as_ref().is_some_and(|a| a.open != Chooser::Uninstall) {
-                            open_chooser(g, Chooser::Uninstall, cx);
-                        }
-                    }),
-            ),
-    );
-    if app.open == Chooser::Uninstall {
-        let name = info
-            .app
-            .as_ref()
-            .map(|a| a.name.clone())
-            .unwrap_or_default();
-        // The prefix goes too (`compat-tools.md` §6.1).
-        let what = if info.compat.as_ref().is_some_and(|c| c.tool.is_some()) {
-            "Its files are deleted, and its Proton prefix with any saves kept there."
-        } else {
-            "Its files are deleted."
-        };
-        let confirm = panel()
-            .id("uninstall-confirm")
-            .reveal_when_shown()
-            .gap(12.0)
-            .child(muted(p, format!("Uninstall {name}? {what}")))
-            .child(confirm_row(
-                button(p, "confirm-uninstall", "Uninstall")
-                    .danger()
-                    .disabled(busy)
-                    .on_click(|g, _| uninstall(g))
-                    .into(),
-                "cancel-uninstall",
-                p,
-            ));
-        out = out.child(confirm);
-    }
-    Some(out)
+    panel()
+        .row()
+        .gap(8.0)
+        .child(
+            button(p, "verify", "Verify")
+                .secondary()
+                .disabled(busy)
+                .tooltip("Check the installed files and repair any that differ")
+                .on_click(|g, _| verify(g)),
+        )
+        .child(
+            button(p, "uninstall", "Uninstall…")
+                .danger()
+                .disabled(busy)
+                .on_click(|g, cx| {
+                    if g.app.as_ref().is_some_and(|a| a.open != Chooser::Uninstall) {
+                        open_chooser(g, Chooser::Uninstall, cx);
+                    }
+                }),
+        )
+}
+
+fn uninstall_confirm(info: &v1::GetAppResponse, app: &AppPage, p: Palette) -> El {
+    let name = info
+        .app
+        .as_ref()
+        .map(|a| a.name.clone())
+        .unwrap_or_default();
+    // The prefix goes too (`compat-tools.md` §6.1).
+    let what = if info.compat.as_ref().is_some_and(|c| c.tool.is_some()) {
+        "Its files are deleted, and its Proton prefix with any saves kept there."
+    } else {
+        "Its files are deleted."
+    };
+    panel()
+        .id("uninstall-confirm")
+        .reveal_when_shown()
+        .gap(12.0)
+        .child(widgets::callout(
+            p,
+            format!("Uninstall {name}? {what}"),
+            widgets::Tone::Error,
+        ))
+        .child(confirm_row(
+            button(p, "confirm-uninstall", "Uninstall")
+                .danger()
+                .disabled(app.busy)
+                .on_click(|g, _| uninstall(g))
+                .into(),
+            "cancel-uninstall",
+            p,
+        ))
 }
 
 /// How the game last ended and its last ShimReport (§4.3, §5).
@@ -960,7 +1062,8 @@ fn last_run(m: &Model, id: u32, p: Palette) -> Option<El> {
     if exit.is_none() && report.is_none() {
         return None;
     }
-    let mut out = group(p).when_some(exit, |d, e| d.child(text(e).font_size(widgets::TEXT)));
+    let mut out = widgets::titled_card(p, "Last run")
+        .when_some(exit, |d, e| d.child(text(e).font_size(widgets::TEXT)));
     let Some(r) = report else {
         return Some(out);
     };
@@ -1050,32 +1153,46 @@ pub fn view(g: &Gui, m: &Model, app: &AppPage, p: Palette, cx: &ViewCx) -> El {
         .and_then(|i| i.app.as_ref())
         .is_some_and(|a| a.has_info);
 
-    let mut body = panel()
-        .gap(16.0)
-        .pad(24.0)
-        .child(
-            button(p, "back", "‹ Library")
-                .ghost()
-                .on_click(|g, cx| g.back_to_library(cx)),
-        )
-        .child(header(g, m, id, &name, has_info, p, cx))
-        .when_some(load_error, |d, e| d.child(error_text(p, e)))
-        .child(main(m, app, info, p, cx));
+    // Two columns, the narrow one going under the wide one when the
+    // window is too narrow for both.
+    let mut wide = panel().gap(20.0).grow().min_width(420.0);
+    let mut narrow = panel().gap(20.0).width(340.0).no_shrink();
     if let Some(info) = info {
-        body = body.child(section(p, "Details", details(info, p)));
+        if info.installed.is_some() {
+            wide = wide.child(launch_card(p, cx));
+        }
         if let Some(d) = dlc(info, m, app, p) {
-            body = body.child(section(p, "DLC", d));
+            wide = wide.child(d);
         }
         if let Some(c) = &info.compat {
-            body = body.child(section(p, "Compatibility", compat(c, app, p)));
+            wide = wide.child(compat(c, app, p));
         }
-        if let Some(manage) = manage(info, app, p) {
-            body = body.child(section(p, "Manage", manage));
-        }
+        narrow = narrow.child(details(info, p));
     }
     if let Some(r) = last_run(m, id, p) {
-        body = body.child(section(p, "Last run", r));
+        wide = wide.child(r);
     }
+    let body = panel()
+        .gap(20.0)
+        .padding(Edges {
+            top: 4.0,
+            left: 32.0,
+            right: 32.0,
+            bottom: 32.0,
+        })
+        .when_some(load_error, |d, e| {
+            d.child(widgets::callout(p, e, widgets::Tone::Error).reveal_when_shown())
+        })
+        .child(main(m, app, info, p, cx))
+        .child(
+            panel()
+                .row()
+                .wrap()
+                .align(Align::Start)
+                .gap(20.0)
+                .child(wide)
+                .child(narrow),
+        );
     // An element has one key context: Escape's is around the page's.
     panel()
         .fill()
@@ -1085,6 +1202,7 @@ pub fn view(g: &Gui, m: &Model, app: &AppPage, p: Palette, cx: &ViewCx) -> El {
             scrolling_page(&app.scroll)
                 .id("app-page")
                 .focus(page_focus())
+                .child(header(g, m, id, &name, has_info, p, cx))
                 .child(body),
         )
 }

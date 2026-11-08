@@ -9,7 +9,7 @@ use std::time::Duration;
 use ossteam_ipc::v1::{self, ErrorCode, PersonaState, SettingKind, SettingSource};
 use ossteam_ui::element::{FocusHandle, ScrollHandle, panel, text};
 use ossteam_ui::folder_picker::{self, pick_folder};
-use ossteam_ui::style::{Align, Styled};
+use ossteam_ui::style::{Align, Edges, Styled};
 use ossteam_ui::text_field::TextField;
 use ossteam_ui::window::{Cx, ViewCx};
 
@@ -19,8 +19,8 @@ use crate::model::Model;
 use crate::store::{self, Read};
 use crate::theme::Palette;
 use crate::widgets::{
-    self, El, SMALL, button, choice, error_text, group, muted, row, scrolling_page, section,
-    switch, text_field, title,
+    self, El, SMALL, Tone, button, card, choice, error_text, muted, page_title, pill, row,
+    scrolling_page, section, switch, text_field,
 };
 
 const DOWNLOAD_KEYS: [&str; 5] = [
@@ -35,9 +35,63 @@ const TAKE_OVER: &str = "discovery.take_over_official";
 const TOOL_PREFIX: &str = "compat.tool.";
 const PICKER_TITLE: &str = "Add library folder";
 
+/// The parts of the page, one shown at a time (`gui.md` §4.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Category {
+    #[default]
+    Folders,
+    Downloads,
+    Compatibility,
+    Discovery,
+    Account,
+    Daemon,
+}
+
+impl Category {
+    fn name(self) -> &'static str {
+        match self {
+            Category::Folders => "Library folders",
+            Category::Downloads => "Downloads",
+            Category::Compatibility => "Compatibility",
+            Category::Discovery => "Discovery",
+            Category::Account => "Account",
+            Category::Daemon => "Daemon",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Category::Folders => {
+                "Where apps are installed. New installs go to the default folder unless you choose another."
+            }
+            Category::Downloads => "How ossteamd downloads and updates apps.",
+            Category::Compatibility => "The tools that run Windows apps on Linux.",
+            Category::Discovery => {
+                "How games find the Steam client: their own private ~/.steam, or the official client's."
+            }
+            Category::Account => "The account signed in and how others see it.",
+            Category::Daemon => {
+                "The ossteamd process this window talks to, and its other settings."
+            }
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Category::Folders => "settings-folders",
+            Category::Downloads => "settings-downloads",
+            Category::Compatibility => "settings-compatibility",
+            Category::Discovery => "settings-discovery",
+            Category::Account => "settings-account",
+            Category::Daemon => "settings-daemon",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SettingsPage {
     scroll: ScrollHandle,
+    category: Category,
     /// Text fields of integer and string settings.
     inputs: HashMap<String, TextField>,
     errors: HashMap<String, String>,
@@ -216,11 +270,11 @@ fn focus_for_reset(key: &str, cx: &mut Cx<Gui>) {
 fn setting(g: &Gui, s: &v1::Setting, label: Option<String>, p: Palette, cx: &ViewCx) -> El {
     let key = s.key.clone();
     let id = control_id(&key);
-    let source = match s.source() {
-        SettingSource::Default => "default",
-        SettingSource::File => "from ossteamd.toml",
-        SettingSource::Override => "override",
-        SettingSource::Unspecified => "unknown",
+    let (source, tone) = match s.source() {
+        SettingSource::Default => ("default", Tone::Neutral),
+        SettingSource::File => ("from ossteamd.toml", Tone::Neutral),
+        SettingSource::Override => ("override", Tone::Accent),
+        SettingSource::Unspecified => ("unknown", Tone::Neutral),
     };
     let name = label.clone().unwrap_or_else(|| key.clone());
     let control: El = match s.kind() {
@@ -228,7 +282,7 @@ fn setting(g: &Gui, s: &v1::Setting, label: Option<String>, p: Palette, cx: &Vie
             // The value on its way, so that a second press turns it back.
             let on = shown(g, s) == "true";
             let k = key.clone();
-            switch(p, id, name, on)
+            switch(p, id, "", on)
                 .on_toggle(move |g, _| {
                     if k == TAKE_OVER && !on {
                         g.settings.confirm_take_over = true;
@@ -240,26 +294,24 @@ fn setting(g: &Gui, s: &v1::Setting, label: Option<String>, p: Palette, cx: &Vie
         }
         _ => {
             let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
-            panel()
-                .gap(4.0)
-                .child(text(name).font_size(widgets::TEXT))
-                .child(
-                    text_field(p, cx, FocusHandle::named(id), move |g: &mut Gui| {
-                        g.settings
-                            .inputs
-                            .entry(k1.clone())
-                            .or_insert_with(new_field)
-                    })
-                    .width(256.0)
-                    .on_submit(move |g, _| commit(g, &k2))
-                    .on_focus_out(move |g, _| commit(g, &k3)),
-                )
+            text_field(p, cx, FocusHandle::named(id), move |g: &mut Gui| {
+                g.settings
+                    .inputs
+                    .entry(k1.clone())
+                    .or_insert_with(new_field)
+            })
+            .width(240.0)
+            .no_shrink()
+            .on_submit(move |g, _| commit(g, &k2))
+            .on_focus_out(move |g, _| commit(g, &k3))
+            .into()
         }
     };
     let reset = (s.source() == SettingSource::Override).then(|| {
         let k = key.clone();
         button(p, format!("reset-{key}"), "Reset")
             .ghost()
+            .small()
             .on_click(move |g, cx| {
                 focus_for_reset(&k, cx);
                 set(g, k.clone(), None);
@@ -274,24 +326,50 @@ fn setting(g: &Gui, s: &v1::Setting, label: Option<String>, p: Palette, cx: &Vie
         };
     }
     panel()
-        .gap(4.0)
+        .gap(6.0)
+        .pad_xy(0.0, 6.0)
         .child(
             panel()
                 .row()
-                .align(Align::End)
-                .gap(12.0)
-                .child(control)
-                .child(text(source).font_size(SMALL).text_color(p.muted))
-                // A button aligns itself to the start; its box takes the row's
-                // alignment instead.
-                .when_some(reset, |d, r| d.child(panel().child(r))),
+                .align(Align::Center)
+                .gap(24.0)
+                .child(
+                    panel()
+                        .grow()
+                        .min_width(0.0)
+                        .gap(4.0)
+                        .child(text(name).font_size(widgets::TEXT).font_weight(500))
+                        .when(!description.is_empty(), |d| {
+                            d.child(text(description).font_size(SMALL).text_color(p.muted))
+                        })
+                        .child(
+                            panel()
+                                .row()
+                                .align(Align::Center)
+                                .gap(8.0)
+                                .child(pill(p, source, tone))
+                                .when_some(reset, |d, r| d.child(r)),
+                        ),
+                )
+                // A control aligns itself to the start; its box takes
+                // the row's alignment instead.
+                .child(panel().child(control)),
         )
-        .when(!description.is_empty(), |d| {
-            d.child(text(description).font_size(SMALL).text_color(p.muted))
-        })
         .when_some(g.settings.errors.get(&key).cloned(), |d, e| {
             d.child(error_text(p, e))
         })
+}
+
+/// Rows in a card, a line between each.
+fn rows(p: Palette, rows: Vec<El>) -> El {
+    let mut card = card(p).gap(10.0);
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            card = card.child(widgets::divider(p));
+        }
+        card = card.child(r);
+    }
+    card
 }
 
 /// Asks for a folder and adds it. The picker blocks: on a thread of its
@@ -349,7 +427,7 @@ fn folders_changed(g: &mut Gui, error: Option<String>) {
 }
 
 fn folders(g: &Gui, m: &Model, p: Palette) -> El {
-    let mut list = panel().gap(8.0);
+    let mut list = Vec::new();
     for (i, f) in m.store.folders.iter().enumerate() {
         let space = if f.available {
             format!("{} free", format::size(f.free_bytes))
@@ -357,12 +435,9 @@ fn folders(g: &Gui, m: &Model, p: Palette) -> El {
             "not available".to_owned()
         };
         let n = f.app_ids.len();
-        let mut detail = format!("{space}, {n} app{}", if n == 1 { "" } else { "s" });
-        if f.is_default {
-            detail = format!("default, {detail}");
-        }
+        let detail = format!("{space}, {n} app{}", if n == 1 { "" } else { "s" });
         let path = f.path.clone();
-        list = list.child(
+        list.push(
             panel()
                 .row()
                 .align(Align::Center)
@@ -370,21 +445,47 @@ fn folders(g: &Gui, m: &Model, p: Palette) -> El {
                 .child(
                     panel()
                         .grow()
-                        .child(text(f.path.clone()).font_size(widgets::TEXT))
-                        .child(muted(p, detail)),
+                        .min_width(0.0)
+                        .gap(4.0)
+                        .child(
+                            panel()
+                                .row()
+                                .align(Align::Center)
+                                .gap(8.0)
+                                .child(
+                                    text(f.path.clone())
+                                        .font_size(widgets::TEXT)
+                                        .font_weight(500),
+                                )
+                                .when(f.is_default, |d| d.child(pill(p, "default", Tone::Accent)))
+                                .when(!f.available, |d| {
+                                    d.child(pill(p, "not available", Tone::Error))
+                                }),
+                        )
+                        .child(text(detail).font_size(SMALL).text_color(p.muted)),
                 )
                 .child(
                     button(p, widgets::id("remove-folder", i), "Remove")
                         .danger()
+                        .small()
+                        .middle()
                         .on_click(move |g, _| remove_folder(g, path.clone())),
                 ),
         );
     }
-    group(p)
-        .child(list)
+    let empty = list.is_empty();
+    panel()
+        .gap(14.0)
+        .when(!empty, |d| d.child(rows(p, list)))
+        .when(empty, |d| {
+            d.child(card(p).child(widgets::empty_state(
+                p,
+                "No library folders",
+                "Add one to install apps into.",
+            )))
+        })
         .child(
             button(p, "add-folder", "Add folder…")
-                .secondary()
                 .disabled(g.settings.picking)
                 .on_click(|g, _| add_folder(g)),
         )
@@ -406,7 +507,7 @@ fn logout(g: &mut Gui) {
     );
 }
 
-fn account(g: &Gui, m: &Model, p: Palette) -> Option<El> {
+fn account_view(g: &Gui, m: &Model, p: Palette) -> Option<El> {
     let store = &m.store;
     let account = store.account()?;
     let state = store.status.persona_state();
@@ -456,14 +557,47 @@ fn account(g: &Gui, m: &Model, p: Palette) -> Option<El> {
             .on_click(|g, _| g.settings.confirm_logout = true)
             .into()
     };
+    let shown_name = if account.persona_name.is_empty() {
+        &account.account_name
+    } else {
+        &account.persona_name
+    };
     Some(
-        group(p)
-            .child(row(
+        panel()
+            .gap(20.0)
+            .child(
+                card(p).child(
+                    panel()
+                        .row()
+                        .align(Align::Center)
+                        .gap(16.0)
+                        .child(widgets::avatar(shown_name, account.steam_id, 56.0))
+                        .child(
+                            panel()
+                                .grow()
+                                .min_width(0.0)
+                                .gap(4.0)
+                                .child(
+                                    text(shown_name.clone())
+                                        .font_size(widgets::HEADING)
+                                        .font_weight(widgets::SEMIBOLD),
+                                )
+                                .child(
+                                    text(format!(
+                                        "{} · Steam ID {}",
+                                        account.account_name, account.steam_id
+                                    ))
+                                    .font_size(SMALL)
+                                    .text_color(p.muted),
+                                ),
+                        ),
+                ),
+            )
+            .child(section(
                 p,
-                "Account",
-                format!("{} ({})", account.persona_name, account.account_name),
+                "Persona state",
+                card(p).gap(4.0).pad(8.0).child(states),
             ))
-            .child(section(p, "Persona state", states))
             .child(logout_row)
             .when_some(g.settings.account_error.clone(), |d, e| {
                 d.child(error_text(p, e))
@@ -502,12 +636,20 @@ fn daemon(g: &Gui, m: &Model, others: &[&v1::Setting], p: Palette, cx: &ViewCx) 
             format!("{} {}", m.store.version.os, m.store.version.arch),
         ),
     ];
-    let mut out = group(p);
+    let mut facts = card(p).gap(10.0);
     for (k, v) in info {
-        out = out.child(row(p, k, v));
+        facts = facts.child(row(p, k, v));
     }
-    for s in others {
-        out = out.child(setting(g, s, None, p, cx));
+    let mut out = panel().gap(20.0).child(facts);
+    if !others.is_empty() {
+        out = out.child(section(
+            p,
+            "Other settings",
+            rows(
+                p,
+                others.iter().map(|s| setting(g, s, None, p, cx)).collect(),
+            ),
+        ));
     }
     // As with Log out…: Cancel takes the focus of Stop ossteamd.
     let stop: El = if g.settings.offer_force {
@@ -596,13 +738,18 @@ fn discovery(
                     ),
             )
     });
-    group(p)
-        .child(row(p, "Private ~/.steam", isolated))
+    panel()
+        .gap(20.0)
+        .child(
+            card(p)
+                .gap(10.0)
+                .child(row(p, "Private ~/.steam", isolated))
+                .child(row(p, "Official entries", held)),
+        )
         .when_some(store::isolation_warning(i), |d, w| {
-            d.child(text(w).font_size(widgets::TEXT).text_color(p.warning))
+            d.child(widgets::callout(p, w, Tone::Warning))
         })
-        .child(row(p, "Official entries", held))
-        .when_some(switch, |d, s| d.child(s))
+        .when_some(switch, |d, s| d.child(card(p).child(s)))
         .when_some(confirm, |d, c| d.child(c))
 }
 
@@ -631,65 +778,132 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     let settings = &m.store.settings;
     let linux = cfg!(target_os = "linux");
     let labelled = |key: &str| label(key).map(str::to_owned);
-
-    let mut downloads = group(p);
-    for key in DOWNLOAD_KEYS {
-        if let Some(s) = settings.get(key) {
-            downloads = downloads.child(setting(g, s, labelled(key), p, cx));
-        }
-    }
-
-    let mut compat = group(p);
-    if let Some(s) = settings.get(DEFAULT_TOOL) {
-        compat = compat.child(setting(g, s, labelled(DEFAULT_TOOL), p, cx));
-    }
-    for s in settings
-        .values()
-        .filter(|s| s.key.starts_with(TOOL_PREFIX) && s.source() == SettingSource::Override)
-    {
-        let app = &s.key[TOOL_PREFIX.len()..];
-        let name = app
-            .parse::<u32>()
-            .ok()
-            .and_then(|a| m.store.app_name(a))
-            .unwrap_or(app)
-            .to_owned();
-        compat = compat.child(setting(g, s, Some(name), p, cx));
-    }
-
     let isolation = m.store.status.game_isolation.as_ref();
-    let named = |k: &str| {
-        DOWNLOAD_KEYS.contains(&k)
-            || k == DEFAULT_TOOL
-            || k.starts_with(TOOL_PREFIX)
-            || (k == TAKE_OVER && isolation.is_some())
+    let account = m.store.account().is_some();
+
+    let categories: Vec<Category> = [
+        (Category::Folders, true),
+        (Category::Downloads, true),
+        (Category::Compatibility, linux),
+        (Category::Discovery, isolation.is_some()),
+        (Category::Account, account),
+        (Category::Daemon, true),
+    ]
+    .into_iter()
+    .filter_map(|(c, shown)| shown.then_some(c))
+    .collect();
+    let category = if categories.contains(&g.settings.category) {
+        g.settings.category
+    } else {
+        Category::Folders
     };
-    let others: Vec<&v1::Setting> = settings
-        .values()
-        .filter(|s| !named(&s.key) || (!linux && s.key.starts_with("compat.")))
-        .collect();
+
+    let content: El = match category {
+        Category::Folders => folders(g, m, p),
+        Category::Downloads => rows(
+            p,
+            DOWNLOAD_KEYS
+                .iter()
+                .filter_map(|key| settings.get(*key))
+                .map(|s| setting(g, s, labelled(&s.key), p, cx))
+                .collect(),
+        ),
+        Category::Compatibility => {
+            let mut list = Vec::new();
+            if let Some(s) = settings.get(DEFAULT_TOOL) {
+                list.push(setting(g, s, labelled(DEFAULT_TOOL), p, cx));
+            }
+            let overrides: Vec<El> = settings
+                .values()
+                .filter(|s| s.key.starts_with(TOOL_PREFIX) && s.source() == SettingSource::Override)
+                .map(|s| {
+                    let app = &s.key[TOOL_PREFIX.len()..];
+                    let name = app
+                        .parse::<u32>()
+                        .ok()
+                        .and_then(|a| m.store.app_name(a))
+                        .unwrap_or(app)
+                        .to_owned();
+                    setting(g, s, Some(name), p, cx)
+                })
+                .collect();
+            panel()
+                .gap(20.0)
+                .child(rows(p, list))
+                .when(!overrides.is_empty(), |d| {
+                    d.child(section(p, "Chosen for single apps", rows(p, overrides)))
+                })
+        }
+        Category::Discovery => match isolation {
+            Some(i) => discovery(g, i, settings.get(TAKE_OVER), p, cx),
+            None => panel(),
+        },
+        Category::Account => account_view(g, m, p).unwrap_or_else(panel),
+        Category::Daemon => {
+            let named = |k: &str| {
+                DOWNLOAD_KEYS.contains(&k)
+                    || k == DEFAULT_TOOL
+                    || k.starts_with(TOOL_PREFIX)
+                    || (k == TAKE_OVER && isolation.is_some())
+            };
+            let others: Vec<&v1::Setting> = settings
+                .values()
+                .filter(|s| !named(&s.key) || (!linux && s.key.starts_with("compat.")))
+                .collect();
+            daemon(g, m, &others, p, cx)
+        }
+    };
+
+    let mut nav = panel()
+        .width(232.0)
+        .no_shrink()
+        .fill_height()
+        .gap(2.0)
+        .pad(12.0)
+        .background(p.chrome)
+        .border_sides(
+            Edges {
+                right: 1.0,
+                ..Edges::default()
+            },
+            p.border,
+        )
+        .child(
+            panel()
+                .pad_xy(10.0, 10.0)
+                .child(widgets::section_label(p, "Settings")),
+        );
+    for c in categories {
+        nav = nav.child(
+            button(p, c.id(), c.name())
+                .ghost()
+                .full_width()
+                .selected(c == category)
+                .on_click(move |g, _| {
+                    g.settings.category = c;
+                    g.settings.scroll.set_offset(0.0);
+                }),
+        );
+    }
 
     let body = panel()
-        .gap(16.0)
-        .pad(24.0)
-        .child(title("Settings"))
-        .child(section(p, "Library folders", folders(g, m, p)))
-        .child(section(p, "Downloads", downloads))
-        .when(linux, |d| d.child(section(p, "Compatibility", compat)))
-        .when_some(isolation, |d, i| {
-            d.child(section(
-                p,
-                "Discovery",
-                discovery(g, i, settings.get(TAKE_OVER), p, cx),
-            ))
-        })
-        .when_some(account(g, m, p), |d, a| d.child(section(p, "Account", a)))
-        .child(section(p, "Daemon", daemon(g, m, &others, p, cx)));
-    scrolling_page(&g.settings.scroll)
-        .id("settings-page")
-        .focus(page_focus())
-        .fill()
-        .child(body)
+        .gap(24.0)
+        .pad(32.0)
+        .child(page_title(
+            p,
+            category.name(),
+            Some(category.about().to_owned()),
+        ))
+        .child(content);
+    panel().row().fill().child(nav).child(
+        scrolling_page(&g.settings.scroll)
+            .id("settings-page")
+            .focus(page_focus())
+            .fill_height()
+            .grow()
+            .min_width(0.0)
+            .child(widgets::centred(860.0, body)),
+    )
 }
 
 #[cfg(test)]

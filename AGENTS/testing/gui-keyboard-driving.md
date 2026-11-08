@@ -7,12 +7,15 @@ metadata:
 
 Driving the GUI by keyboard (e.g. `wtype -s 50`, every call: each
 loses its first key otherwise): a fresh window has no focus.
-Tab order from there: Library, Downloads, Settings, account menu,
-then the page. On the Library page: search, Installed, Updates, All
-apps, the list, then the grid or the App page; on Settings: the
+Tab order from there: account menu, Library, Downloads, Settings,
+then the page. On the Library page: All apps, Installed, Updates,
+search, the list, then the grid or the App page; on Settings: the
 sections down the left, then the section shown. `Ctrl-1` puts focus on
 the list, where Down opens the next app's page after 150 ms.
-`PgUp`/`PgDn`/`Home`/`End` scroll pages. Don't export
+`PgUp`/`PgDn`/`Home`/`End` scroll pages. With saved accounts the
+Login page opens on the account tiles with the first focused: Left and
+Right move along them, Enter signs in or, on the plus tile, opens the
+form (2026-11-08). Don't export
 the bench's `XDG_RUNTIME_DIR` in the shell that runs `wtype`. How focus
 works inside the GUI: [focus](../gui/focus.md).
 

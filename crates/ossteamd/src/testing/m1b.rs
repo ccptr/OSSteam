@@ -339,6 +339,81 @@ fn a_new_build_is_installed_automatically() {
     assert!(!i.update_available);
 }
 
+/// The first update job of `app` after job `after`; `c` must be subscribed
+/// to JOBS.
+fn update_job_after(c: &Client, app: u32, after: u64) -> v1::Job {
+    wait_event(c, "an update job", |k| match k {
+        event::Kind::JobStateChanged(v1::JobStateChanged { job: Some(j) })
+            if j.kind() == v1::JobKind::Update && j.app_id == app && j.job_id > after =>
+        {
+            Some(j.clone())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn a_cancelled_update_is_skipped_but_not_a_later_one() {
+    let cdn = Arc::new(FakeCdn::new());
+    let cm = steam(&cdn);
+    cm.publish(&depot(BASE, 1001, &[("game", &data(1, 100))]), 11);
+    cm.publish(&depot(DLC, 2001, &[("dlc", &data(2, 100))]), 21);
+    cm.app_section(ALPHA, "depots", depots(1001, 2001));
+    let root = Root::new();
+    let d = TestDaemon::start_with_cdn(&root, &cm, POLL, cdn.clone());
+    login(&d);
+    let c = d.subscribed(&[Topic::Jobs]);
+    let install = c.install(ALPHA, "", "").expect("install queued");
+    done(&c, install.clone());
+
+    // Build 1002's automatic update is cancelled before it fetches a chunk.
+    cdn.hold_after(0);
+    cm.publish(&depot(BASE, 1002, &[("game", &data(3, 100))]), 12);
+    cm.app_section(ALPHA, "depots", depots(1002, 2001));
+    let cancelled = update_job_after(&c, ALPHA, install.job_id);
+    c.cancel_job(cancelled.job_id).expect("cancel");
+    cdn.release();
+    assert!(installed(&c, ALPHA).expect("installed").update_available);
+    drop(c);
+    d.stop();
+
+    // After a restart, the update check finds the same update and leaves
+    // it: the app stays marked, with no job.
+    let d = TestDaemon::start_with_cdn(&root, &cm, POLL, cdn.clone());
+    let c = d.subscribed(&[Topic::Jobs]);
+    wait_until("the library", || {
+        let r = c.list_apps("", false).expect("list apps");
+        r.complete && !r.apps.is_empty()
+    });
+    std::thread::sleep(POLL * 3);
+    let jobs = c.list_jobs().expect("jobs");
+    assert!(
+        !jobs
+            .iter()
+            .any(|j| j.kind() == v1::JobKind::Update && j.job_id > cancelled.job_id),
+        "{jobs:?}"
+    );
+    let i = installed(&c, ALPHA).expect("installed");
+    assert!(i.update_available);
+    assert!(i.depots.iter().any(|d| d.manifest_id == 1001));
+
+    // A later build is queued as usual.
+    let game3 = data(4, 100);
+    cm.publish(&depot(BASE, 1003, &[("game", &game3)]), 13);
+    cm.app_section(ALPHA, "depots", depots(1003, 2001));
+    let update = update_job_after(&c, ALPHA, cancelled.job_id);
+    let j = if finished(update.state()) {
+        update
+    } else {
+        ended(&c, update.job_id)
+    };
+    assert_eq!(j.state(), JobState::Done, "{:?}", j.error);
+    let i = installed(&c, ALPHA).expect("installed");
+    assert_eq!(read(Path::new(&i.path), "game"), game3);
+    assert!(i.depots.iter().any(|d| d.manifest_id == 1003));
+    assert!(!i.update_available);
+}
+
 #[test]
 fn a_restart_finds_no_update_before_the_licenses() {
     let cdn = Arc::new(FakeCdn::new());

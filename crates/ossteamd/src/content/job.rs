@@ -620,6 +620,7 @@ impl Runner<'_> {
             size: job.depots.iter().map(|w| w.manifest.original_size).sum(),
             update_available: false,
             platform: spec.host.os.to_owned(),
+            declined_update: None,
             depots: recorded,
             // On Windows nothing runs yet (`install-scripts.md` §3); in a
             // prefix the scripts apply now (`compat-tools.md` §7).

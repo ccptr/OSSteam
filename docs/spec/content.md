@@ -491,7 +491,13 @@ runs the detection again. With `content.auto_update` set
 to `always` (the default) an update job is queued; with `never` the app
 is only marked. While a game holds its app's updates
 (`steamworks/isteamappdisableupdate.md` §3), the app is only marked, and
-the job is queued when the hold ends. *Unverified: the official client's per-app policies
+the job is queued when the hold ends. A cancelled update leaves the app
+marked (`ipc.md` §5.6, `CancelJob`), and ossteam records what it would
+have installed: the platform and each depot's manifest. That update is not
+queued again by itself, also after a restart or a hold, but a different
+one is, as when a later build comes or a tool change alters the platform;
+the record goes once the app has no update. `Update` installs it by hand
+at any time. *Unverified: the official client's per-app policies
 (always, on launch, high priority) are not reproduced in M1.*
 
 ## 11. Verify (CONT-5)

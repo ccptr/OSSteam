@@ -297,7 +297,7 @@ are resumed or cancelled, and count as unfinished.
 | `ListJobs` | Every job of the active account, unfinished ones first. |
 | `PauseJob{job_id}` | A queued or running job becomes `PAUSED`; a running one stops within a second and keeps its journal. |
 | `ResumeJob{job_id}` | A paused or failed job is queued again. |
-| `CancelJob{job_id}` | Ends a job that has not finished. Staged files are deleted. What an install or update already put in place stays: the app is left as it was before the job only if no file had been renamed yet, and is otherwise marked as needing an update. |
+| `CancelJob{job_id}` | Ends a job that has not finished. Staged files are deleted. What an install or update already put in place stays: the app is left as it was before the job only if no file had been renamed yet, and is otherwise marked as needing an update. A cancelled update leaves the app marked, and automatic updates skip it until the update differs (`content.md` §10). |
 | `SetJobPriority{job_id, priority}` | Changes the priority of an unfinished job. A running job is not stopped by it. |
 
 The job methods need an active account (`NOT_LOGGED_IN`) and

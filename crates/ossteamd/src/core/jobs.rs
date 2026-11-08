@@ -665,6 +665,13 @@ impl Core {
         let _ = self.db.set_job_journal(job_id, None);
         if was_update && self.is_installed(app) {
             self.mark_update(app, true);
+            // Automatic updates skip this update, but not a later one
+            // (`content.md` §10).
+            let target = self.content.installed.get(&app).cloned().and_then(|a| {
+                let current = self.current_depots(&a)?;
+                self.update_target(&a, &current)
+            });
+            self.set_declined_update(app, target);
         }
         self.job_changed(job_id);
         if schedule {
@@ -945,6 +952,45 @@ impl Core {
                 tracing::error!("recording the update state of app {app}: {e:#}");
             }
         }
+        if !available {
+            // Nothing is pending, so nothing is declined either.
+            self.set_declined_update(app, None);
+        }
+    }
+
+    fn set_declined_update(&mut self, app: AppId, update: Option<String>) {
+        if let Some(a) = self.content.installed.get_mut(&app)
+            && a.declined_update != update
+        {
+            if let Err(e) = self.db.set_declined_update(app, update.as_deref()) {
+                tracing::error!("recording the declined update of app {app}: {e:#}");
+            }
+            a.declined_update = update;
+        }
+    }
+
+    /// What an update of `a` to `current` would install: the platform
+    /// and each depot's manifest, as one string to compare.
+    fn update_target(&self, a: &InstalledApp, current: &[depots::Chosen]) -> Option<String> {
+        let info = self.app_info(a.app_id)?;
+        let mut depots: Vec<(u32, u64)> =
+            current.iter().map(|c| (c.depot.0, c.manifest.0)).collect();
+        depots.sort_unstable();
+        let mut target = self.install_host(a.app_id, &info).os.to_owned();
+        for (depot, manifest) in depots {
+            target.push_str(&format!(" {depot}:{manifest}"));
+        }
+        Some(target)
+    }
+
+    /// Whether `a`'s pending update is the one a cancelled job declined.
+    fn update_declined(&self, a: &InstalledApp) -> bool {
+        let Some(declined) = &a.declined_update else {
+            return false;
+        };
+        self.current_depots(a)
+            .and_then(|current| self.update_target(a, &current))
+            .is_none_or(|target| target == *declined)
     }
 
     /// The depots an update of `a` would install now (`content.md` §6);
@@ -1017,6 +1063,32 @@ impl Core {
                     .any(|c| c.depot == d.depot && c.manifest == d.manifest)
             }) || self.platform_changed(&a);
             if changed == a.update_available {
+                // A cancelled update leaves the app marked. Another update
+                // than the one it declined, such as a later build, is
+                // queued as if the app had just been marked (`content.md`
+                // §10).
+                let declined = a.declined_update.as_deref();
+                let target = self.update_target(&a, &current);
+                if changed
+                    && declined.is_some()
+                    && target.is_some()
+                    && declined != target.as_deref()
+                {
+                    self.set_declined_update(a.app_id, None);
+                    if self.config.auto_update()
+                        && self.unfinished_job(a.app_id).is_none()
+                        && !self.update_held(a.app_id)
+                    {
+                        tracing::info!(app = %a.app_id, "a new update after a cancelled one");
+                        let _ = self.create_job(
+                            steam_id,
+                            a.app_id,
+                            Kind::Update,
+                            a.folder_id.clone(),
+                            a.branch.clone(),
+                        );
+                    }
+                }
                 continue;
             }
             self.mark_update(a.app_id, changed);
@@ -1098,7 +1170,11 @@ impl Core {
         let Some(a) = self.content.installed.get(&app).cloned() else {
             return;
         };
-        if a.update_available && self.config.auto_update() && self.unfinished_job(app).is_none() {
+        if a.update_available
+            && self.config.auto_update()
+            && self.unfinished_job(app).is_none()
+            && !self.update_declined(&a)
+        {
             let _ = self.create_job(steam_id, app, Kind::Update, a.folder_id, a.branch);
         }
     }

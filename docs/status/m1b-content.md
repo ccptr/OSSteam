@@ -1,6 +1,6 @@
 ---
 name: m1b-content
-description: M1b status - content engine, downloader, jobs and install scripts committed; most Linux live rows run 2026-11-04, the delta update 2026-11-06; CS2 matches the official tree once optional DLC is left out; a shared DLC depot and Windows left; cancelled first installs leave files
+description: M1b status - content engine, downloader, jobs and install scripts committed; most Linux live rows run 2026-11-04, the delta update 2026-11-06; CS2 matches the official tree once optional DLC is left out; an optional DLC both clients install matched 2026-11-07 (Source Filmmaker); Windows left; cancelled first installs leave files
 metadata:
   type: project
 ---
@@ -27,8 +27,12 @@ Left:
   (`config/optionaldlc`, CS2's Workshop Tools) was left out unless
   `content.optional_dlc.<app>` names it, and a removed depot's
   directories that its manifest does not list were deleted too
-  (`content.md` §6 rule 5, §10). Left live: a DLC depot that both
-  clients install, compared, and the Windows column. No captures yet.
+  (`content.md` §6 rule 5, §10). On 2026-11-07 Source Filmmaker (1840)
+  with its Dino D-Day Content Pack (322050) turned on in both clients
+  installed the same depots and manifests (1841, 322050, shared 228983),
+  and the 106,184 entries of the official tree matched byte for byte
+  ([acceptance](../acceptance/m1b.md)). Left live: the Windows column.
+  No captures yet.
 - Delta update, live 2026-11-06: CS2 from build 26393695 to 26445667,
   the official client's manifests and files afterwards, its download
   size within 256 bytes ([acceptance](../acceptance/m1b.md)). The run
@@ -47,3 +51,6 @@ Left:
   already renamed into place in `apps/<installdir>` with no record
   (`ipc.md` §5.6), and `uninstall` refuses an app that is not installed,
   so nothing in ossteam removes them (seen with 22150: 349 files at 3 %).
+  Seen again 2026-11-07: a first install of 1840 with the Portal Content
+  Pack turned on, cancelled at 15 %, left 615 empty directories under
+  `game/portal2`; the next install, without that pack, kept them.

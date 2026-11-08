@@ -294,8 +294,12 @@ hold:
    Workshop Tools instructions) and lists the DLC left out under
    `UserConfig` and `MountedConfig` `DisabledDLC` in the app's
    `appmanifest_<app>.acf`, a comma-separated list judging by the name
-   (one id seen). ossteam keeps the choice in its setting, not in a file
-   of the official layout. *Unverified:* whether `optionaldlc` ever
+   (one id seen). Source Filmmaker's seven content packs (1840, depots
+   `dlcappid` and `optionaldlc` both the DLC) were all off after a first
+   install with no `DisabledDLC`; ticking one (322050) wrote
+   `optionaldlc` "322050" under the same two sections and installed its
+   depot (2026-11-07). ossteam keeps the choice in its setting, not in a
+   file of the official layout. *Unverified:* whether `optionaldlc` ever
    names another app than `dlcappid`, and whether the official client
    turns an optional DLC on by itself, for example when it is bought.
 6. **Content on the branch.** `manifests/<b>` names a manifest. It is
@@ -559,5 +563,5 @@ DLC a switch (`gui.md` §4.3).
 | Zip entries carry a correct CRC-32 (§5.3) | unverified |
 | Chunk id is the SHA-1 of the decompressed data (§5) | unverified |
 | Depot selection rules (§6) | unverified |
-| Optional DLC left out until turned on, `DisabledDLC` (§6 rule 5) | seen once: CS2's Workshop Tools, official client, 2026-11-04 |
+| Optional DLC left out until turned on, `DisabledDLC` (§6 rule 5) | seen twice: CS2's Workshop Tools, official client, 2026-11-04; Source Filmmaker's content packs, off by default and turned on as `optionaldlc`, 2026-11-07 |
 | CDN auth tokens (§7) | unverified |

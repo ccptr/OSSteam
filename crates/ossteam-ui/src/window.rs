@@ -26,7 +26,7 @@ use winit::window::CursorIcon;
 use crate::appearance::Appearance;
 use crate::element::{Element, FocusHandle, GlobalId, Kind, Pointer, ScrollHandle, panel, text};
 use crate::keys::{Action, KeyBinding, Keymap, Keystroke};
-use crate::scene::{Color, Quad, Rect, Scene};
+use crate::scene::{Color, Gradient, Quad, Rect, Scene};
 use crate::style::{Align, Axis, Justify, Length, Overflow, ResolvedText, Style, Styled};
 use crate::text::{TextAttrs, TextLayout, TextSystem};
 use crate::text_field::{TextClipboard, TextField, command_for};
@@ -1858,6 +1858,7 @@ impl<S: 'static> Painter<'_, S> {
                     .translate(s.offset_x * scale, s.offset_y * scale)
                     .outset(spread),
                 background: fade(s.color),
+                gradient: None,
                 border_color: Color::TRANSPARENT,
                 border_width: 0.0,
                 corner_radius: (radius + spread).max(0.0),
@@ -1869,10 +1870,16 @@ impl<S: 'static> Painter<'_, S> {
             widths.top == widths.right && widths.top == widths.bottom && widths.top == widths.left;
         let border_color = style.border_color.map(fade).unwrap_or(Color::TRANSPARENT);
         let background = style.background.map(fade).unwrap_or(Color::TRANSPARENT);
-        if background.a > 0.0 || even && widths.top > 0.0 && border_color.a > 0.0 {
+        let gradient = style.gradient.map(|g| Gradient {
+            end: fade(g.end),
+            ..g
+        });
+        let shows = background.a > 0.0 || gradient.is_some_and(|g| g.end.a > 0.0);
+        if shows || even && widths.top > 0.0 && border_color.a > 0.0 {
             self.scene.quad(Quad {
                 bounds: b,
                 background,
+                gradient,
                 border_color: if even {
                     border_color
                 } else {
@@ -1939,6 +1946,7 @@ impl<S: 'static> Painter<'_, S> {
         let backdrop = style
             .background
             .filter(|c| c.a >= 1.0 && alpha >= 1.0)
+            .filter(|_| style.gradient.is_none_or(|g| g.end.a >= 1.0))
             .unwrap_or(backdrop);
         let clips = style.overflow == Overflow::Clip || n.el.scroll.is_some();
         let layer =

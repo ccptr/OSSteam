@@ -10,7 +10,7 @@
 /// The pointer shapes [`Styled::cursor`] takes.
 pub use winit::window::CursorIcon;
 
-use crate::scene::Color;
+use crate::scene::{Color, Gradient};
 
 /// A length in logical pixels, or a fraction of the containing block.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -204,6 +204,8 @@ pub struct Style {
     pub overflow: Overflow,
 
     pub background: Option<Color>,
+    /// Turns the background into a gradient from it to this.
+    pub gradient: Option<Gradient>,
     pub border_color: Option<Color>,
     pub radius: f32,
     pub shadows: Vec<Shadow>,
@@ -239,6 +241,7 @@ impl Default for Style {
             inset: Edges::all(Length::Auto),
             overflow: Overflow::Visible,
             background: None,
+            gradient: None,
             border_color: None,
             radius: 0.0,
             shadows: Vec::new(),
@@ -255,6 +258,8 @@ impl Style {
     pub fn refine_paint(&mut self, other: &Style) {
         if other.background.is_some() {
             self.background = other.background;
+            // A hover's plain background replaces a gradient.
+            self.gradient = other.gradient;
         }
         if other.border_color.is_some() {
             self.border_color = other.border_color;
@@ -399,6 +404,15 @@ pub trait Styled: Sized {
 
     fn background(mut self, c: Color) -> Self {
         self.style_mut().background = Some(c);
+        self
+    }
+    /// A linear gradient from `start` to `end`, running at `angle` degrees:
+    /// 0 left to right, 90 top to bottom. A scrolling element draws its
+    /// backdrop in `start` alone.
+    fn background_gradient(mut self, start: Color, end: Color, angle: f32) -> Self {
+        let s = self.style_mut();
+        s.background = Some(start);
+        s.gradient = Some(Gradient { end, angle });
         self
     }
     fn border(mut self, width: f32, color: Color) -> Self {

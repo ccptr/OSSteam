@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 use crate::image::Image;
-use crate::render::shape::{quad_pixel, rounded_rect_distance};
+use crate::render::shape::{gradient_position, mix, premultiplied, quad_pixel, rounded_rect_distance};
 use crate::scene::{Color, ImageQuad, Item, Primitive, Quad, Rect, Scene, ScrollLayer};
 use crate::text::{GlyphCache, GlyphImage};
 
@@ -662,7 +662,17 @@ fn draw_quad(target: &mut Target<'_>, q: &Quad, clip: &PixelRect) {
     let b = q.bounds;
     let (hw, hh) = (b.w / 2.0, b.h / 2.0);
     let (cx, cy) = (b.x + hw, b.y + hh);
-    let background = q.background.to_array();
+    let start = premultiplied(q.background.to_array());
+    let (end, angle) = q.gradient_end();
+    let end = premultiplied(end.to_array());
+    let flat = start == end;
+    let fill_at = |px: f32, py: f32| {
+        if flat {
+            start
+        } else {
+            mix(start, end, gradient_position(px, py, hw, hh, angle))
+        }
+    };
     let border = q.border_color.to_array();
     // Pixels whose centres lie this far inside the bounds are plain fill.
     let inner = if q.blur > 0.0 {
@@ -681,14 +691,8 @@ fn draw_quad(target: &mut Target<'_>, q: &Quad, clip: &PixelRect) {
             y1: (b.bottom() - inset).floor() as i32,
         }
     };
-    let fill_a = q.background.a;
     let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-    let (fr, fg, fb, fa) = (
-        c(background[0] * fill_a),
-        c(background[1] * fill_a),
-        c(background[2] * fill_a),
-        c(fill_a),
-    );
+    let (fr, fg, fb, fa) = (c(start[0]), c(start[1]), c(start[2]), c(start[3]));
     for y in area.y0..area.y1 {
         let py = y as f32 + 0.5 - cy;
         let fast = y >= inner.y0 && y < inner.y1;
@@ -702,7 +706,11 @@ fn draw_quad(target: &mut Target<'_>, q: &Quad, clip: &PixelRect) {
             if fast && x == fx0 && fx0 < fx1 {
                 for xx in fx0..fx1 {
                     let p = target.at(xx, y);
-                    *p = blend(*p, fr, fg, fb, fa);
+                    if flat {
+                        *p = blend(*p, fr, fg, fb, fa);
+                    } else {
+                        *p = blend_f(*p, fill_at(xx as f32 + 0.5 - cx, py));
+                    }
                 }
                 x = fx1;
                 continue;
@@ -716,7 +724,7 @@ fn draw_quad(target: &mut Target<'_>, q: &Quad, clip: &PixelRect) {
                 q.corner_radius,
                 q.border_width,
                 q.blur,
-                background,
+                fill_at(px, py),
                 border,
             );
             if src[3] > 0.0 {
@@ -905,6 +913,30 @@ mod tests {
         assert_eq!(canvas.damage_since(2), None);
         let full = canvas.damage_since(1).expect("the frame after the resize");
         assert!(full.iter().all(|r| r.x1 <= 50 && r.y1 <= 100));
+    }
+
+    #[test]
+    fn a_gradient_runs_from_its_background_to_its_end() {
+        let glyphs = GlyphCache::default();
+        let mut scene = Scene::new(100, 10, Color::rgb(0x000000));
+        scene.quad(Quad {
+            gradient: Some(crate::scene::Gradient {
+                end: Color::rgb(0x0000ff),
+                angle: 0.0,
+            }),
+            ..Quad::filled(Rect::new(0.0, 0.0, 100.0, 10.0), Color::rgb(0xff0000))
+        });
+        let mut canvas = Canvas::new();
+        canvas.draw(&scene, &glyphs);
+        // Red and blue of the middle row's pixel at `x`.
+        let at = |x: usize| {
+            let p = canvas.pixels()[5 * 100 + x];
+            ((p >> 16) & 0xff, p & 0xff)
+        };
+        let ((r0, b0), (rm, bm), (r9, b9)) = (at(0), at(50), at(99));
+        assert!(r0 > 250 && b0 < 5, "starts red: {r0} {b0}");
+        assert!(r9 < 5 && b9 > 250, "ends blue: {r9} {b9}");
+        assert!((120..=135).contains(&rm) && (120..=135).contains(&bm), "{rm} {bm}");
     }
 
     #[test]

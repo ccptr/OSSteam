@@ -479,6 +479,7 @@ impl Spike {
         scene.quad(Quad {
             bounds: search.translate(0.0, 2.0 * s),
             background: p.shadow,
+            gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
             corner_radius: 6.0 * s,
@@ -487,6 +488,7 @@ impl Spike {
         scene.quad(Quad {
             bounds: search,
             background: p.surface,
+            gradient: None,
             border_color: if self.field_focused {
                 p.accent
             } else {
@@ -552,6 +554,7 @@ impl Spike {
                 scene.quad(Quad {
                     bounds: Rect::new(8.0 * s, y, w - 16.0 * s - 12.0 * s, row_h as f32),
                     background: p.surface_raised,
+                    gradient: None,
                     border_color: Color::TRANSPARENT,
                     border_width: 0.0,
                     corner_radius: 4.0 * s,
@@ -593,6 +596,7 @@ impl Spike {
             scene.quad(Quad {
                 bounds: Rect::new(w - 10.0 * s, thumb_y, 6.0 * s, thumb_h),
                 background: p.muted.with_alpha(0.6),
+                gradient: None,
                 border_color: Color::TRANSPARENT,
                 border_width: 0.0,
                 corner_radius: 3.0 * s,

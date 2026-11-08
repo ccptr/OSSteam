@@ -16,6 +16,7 @@ pub mod clipboard;
 pub mod element;
 pub mod folder_picker;
 mod fonts;
+pub mod icon;
 pub mod image;
 pub mod keys;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

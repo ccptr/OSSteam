@@ -1,6 +1,6 @@
 ---
 name: m1e-gui-macos
-description: M1e status - GUI, macOS discovery and artwork committed; GUI overhaul on branch gui-overhaul for the maintainer; logged-in checks, macOS runs and §20 rows left
+description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07; logged-in checks, macOS runs and §20 rows left
 metadata:
   type: project
 ---
@@ -29,7 +29,7 @@ which changes under the parallel suite.
   CM's QR auto-approval is Linux-only.
 
 - 2026-11-07, at the maintainer's request: the GUI's look and layout
-  overhauled on the branch `gui-overhaul` (gui.md §1, §4): a top bar
+  overhauled (gui.md §1, §4): a top bar
   with the pages and an account button, the library as a sidebar list
   beside the grid or the App page, the App page with a hero fading into
   the page, an action card and two columns of cards, Downloads with the
@@ -37,8 +37,7 @@ which changes under the parallel suite.
   card. Checked on the gui_states bench by keyboard in both palettes;
   the 10k scroll meets §20 (worst frame 3.8 ms Vulkan, 4.2 ms
   software), first frame 27 ms, no idle wakeups in 10 s; Windows clippy
-  and the macOS check clean. Waiting for the maintainer to look at it
-  and merge it into `main`. The m1e.md rows run before it were run on
+  and the macOS check clean. On `main` the same day. The m1e.md rows run before it were run on
   the old layout.
 
 Left: the rest of the logged-in GUI checks (m1e.md), the macOS

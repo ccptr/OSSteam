@@ -91,12 +91,7 @@ pub fn verify(cli: &Cli, app: &str, wait: bool) -> Result<(), Failure> {
     finish(cli, &client, vec![job], wait, false)
 }
 
-pub fn uninstall(
-    cli: &Cli,
-    app: &str,
-    yes: bool,
-    wait: bool,
-) -> Result<(), Failure> {
+pub fn uninstall(cli: &Cli, app: &str, yes: bool, wait: bool) -> Result<(), Failure> {
     let client = connect(cli, true)?;
     let id = resolve(&client, app)?;
     if !yes {

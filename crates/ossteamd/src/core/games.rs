@@ -22,8 +22,8 @@ use super::compat::{self, Prepared};
 use super::scripts;
 use super::{Command, Core, Outcome, internal, invalid};
 use crate::content::folders::Layout;
-use crate::content::{Kind, job};
 use crate::content::script::prefix::Setup;
+use crate::content::{Kind, job};
 use crate::db::InstalledApp;
 use crate::launch::{self, Exited};
 use crate::session::{Cmd, ReplyTo};
@@ -601,7 +601,9 @@ impl Core {
         let info = self.app_info(app);
         let mapping = self.compat_mapping(&list, app, info.as_ref())?;
         let Some(r) = self.installed_chain(&list, mapping.tool.app) else {
-            return skip("not every compatibility tool is installed; the next launch applies them".into());
+            return skip(
+                "not every compatibility tool is installed; the next launch applies them".into(),
+            );
         };
         if let Err(e) = self.make_discovery() {
             return skip(format!("the discovery entries: {e}"));
@@ -626,7 +628,12 @@ impl Core {
         }
         Some(job::PrefixWork {
             compat_data: parts.data_dir.clone(),
-            setup: self.setup(app, chain::command_prefix(&r.tools, Verb::Run), env, isolation),
+            setup: self.setup(
+                app,
+                chain::command_prefix(&r.tools, Verb::Run),
+                env,
+                isolation,
+            ),
         })
     }
 

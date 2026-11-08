@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! The toolkit's pieces in one window: buttons with hover and focus
-//! styles, a text input, a menu overlay, a 10,000-row list with images,
+//! styles and gradients, an icon, a text input, a menu overlay, a 10,000-row list with images,
 //! a scrolling page, a tooltip, key bindings and a timer.
 //!
 //! `cargo run -p ossteam-ui --example gallery -- [--renderer auto|vulkan|software]
@@ -16,6 +16,7 @@ use ossteam_ui::appearance::Appearance;
 use ossteam_ui::element::{
     Element, FocusHandle, ScrollHandle, image, list, overlay, panel, text, text_input,
 };
+use ossteam_ui::icon::{Icon, icon as icon_el};
 use ossteam_ui::image::Image;
 use ossteam_ui::keys::KeyBinding;
 use ossteam_ui::scene::Color;
@@ -24,6 +25,8 @@ use ossteam_ui::text_field::{FieldStyle, TextField};
 use ossteam_ui::window::{App, Cx, Timer, ViewCx};
 
 const ROWS: usize = 10_000;
+/// A magnifying glass, as lines.
+const SEARCH: Icon = Icon::stroke("M 10 10 L 14 14 M 11 6.5 A 4.5 4.5 0 1 1 2 6.5 A 4.5 4.5 0 1 1 11 6.5 Z", 16.0, 1.6);
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -139,7 +142,7 @@ impl Gallery {
         } else {
             (p.raised, p.text, p.border)
         };
-        panel()
+        let e = panel()
             .id(id)
             .focus(FocusHandle::named(id))
             .tab_stop(true)
@@ -147,9 +150,14 @@ impl Gallery {
             .center()
             .pad_xy(12.0, 4.0)
             .radius(6.0)
-            .border(2.0, bg)
-            .background(bg)
-            .text_color(fg)
+            .border(2.0, Color::TRANSPARENT);
+        // The tab shown is a gradient; a hover makes it plain.
+        let e = if primary {
+            e.background_gradient(p.accent, p.accent.with_alpha(0.6), 0.0)
+        } else {
+            e.background(bg)
+        };
+        e.text_color(fg)
             .font_size(14.0)
             .nowrap()
             .cursor(winit::window::CursorIcon::Pointer)
@@ -192,13 +200,16 @@ impl Gallery {
             .child(
                 panel()
                     .grow()
+                    .row()
+                    .align(Align::Center)
+                    .gap(6.0)
                     .height(32.0)
                     .pad_xy(8.0, 0.0)
-                    .justify(Justify::Center)
                     .radius(6.0)
                     .border(1.0, p.border)
                     .background(p.background)
                     .focus_style(move |s| s.border_color(p.ring))
+                    .child(icon_el(SEARCH, 16.0, p.muted))
                     .child(
                         text_input(self.search_focus, field, |s: &mut Self| &mut s.search)
                             .id("search")

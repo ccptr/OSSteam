@@ -109,6 +109,16 @@ impl Rect {
     }
 }
 
+/// A linear gradient across a quad's background: from the quad's
+/// `background` at the start to `end`, blended premultiplied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gradient {
+    pub end: Color,
+    /// The direction it runs in, in degrees: 0 left to right, 90 top to
+    /// bottom.
+    pub angle: f32,
+}
+
 /// A rounded rectangle with an optional border, or, with `blur` above
 /// zero, the shadow of one: the same signed distance with a Gaussian
 /// falloff of standard deviation `blur`.
@@ -116,6 +126,8 @@ impl Rect {
 pub struct Quad {
     pub bounds: Rect,
     pub background: Color,
+    /// Turns the background into a gradient. Shadows ignore it.
+    pub gradient: Option<Gradient>,
     pub border_color: Color,
     pub border_width: f32,
     pub corner_radius: f32,
@@ -127,10 +139,20 @@ impl Quad {
         Self {
             bounds,
             background,
+            gradient: None,
             border_color: Color::TRANSPARENT,
             border_width: 0.0,
             corner_radius: 0.0,
             blur: 0.0,
+        }
+    }
+
+    /// The background's end colour and its angle in radians: the
+    /// background itself and 0 without a gradient.
+    pub fn gradient_end(&self) -> (Color, f32) {
+        match self.gradient {
+            Some(g) if self.blur <= 0.0 => (g.end, g.angle.to_radians()),
+            _ => (self.background, 0.0),
         }
     }
 
@@ -230,6 +252,10 @@ impl Item {
                 0u8.hash(&mut h);
                 q.bounds.translate(0.0, dy).hash_into(&mut h);
                 q.background.hash_into(&mut h);
+                if let Some(g) = q.gradient {
+                    g.end.hash_into(&mut h);
+                    g.angle.to_bits().hash(&mut h);
+                }
                 q.border_color.hash_into(&mut h);
                 for v in [q.border_width, q.corner_radius, q.blur] {
                     v.to_bits().hash(&mut h);

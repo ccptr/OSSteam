@@ -28,9 +28,41 @@ pub fn erf(x: f32) -> f32 {
     s * y
 }
 
+/// `c`, straight alpha, premultiplied.
+#[inline]
+pub fn premultiplied(c: [f32; 4]) -> [f32; 4] {
+    [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+}
+
+/// Where `(px, py)`, relative to the centre of a box of half size
+/// `(hw, hh)`, lies along a gradient running at `angle` radians (0 left
+/// to right, a quarter turn top to bottom): 0 at the box's first corner
+/// along it, 1 at its last.
+#[inline]
+pub fn gradient_position(px: f32, py: f32, hw: f32, hh: f32, angle: f32) -> f32 {
+    let (s, c) = angle.sin_cos();
+    let half = (hw * c).abs() + (hh * s).abs();
+    if half <= 0.0 {
+        return 0.0;
+    }
+    (0.5 + (px * c + py * s) / (2.0 * half)).clamp(0.0, 1.0)
+}
+
+/// Premultiplied `a` and `b` mixed at `t`.
+#[inline]
+pub fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    for i in 0..4 {
+        out[i] = a[i] + (b[i] - a[i]) * t;
+    }
+    out
+}
+
 /// A quad's colour at one pixel, premultiplied, as `[r, g, b, a]` in 0..1.
 ///
-/// `(px, py)` is the pixel centre relative to the quad's centre.
+/// `(px, py)` is the pixel centre relative to the quad's centre; `fill`
+/// is the background there, premultiplied, and `border` has straight
+/// alpha.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn quad_pixel(
@@ -41,13 +73,13 @@ pub fn quad_pixel(
     radius: f32,
     border_width: f32,
     blur: f32,
-    background: [f32; 4],
+    fill: [f32; 4],
     border: [f32; 4],
 ) -> [f32; 4] {
     let d = rounded_rect_distance(px, py, hw, hh, radius);
     if blur > 0.0 {
-        let a = background[3] * 0.5 * (1.0 - erf(d / (std::f32::consts::SQRT_2 * blur)));
-        return [background[0] * a, background[1] * a, background[2] * a, a];
+        let k = 0.5 * (1.0 - erf(d / (std::f32::consts::SQRT_2 * blur)));
+        return [fill[0] * k, fill[1] * k, fill[2] * k, fill[3] * k];
     }
     let outer = (0.5 - d).clamp(0.0, 1.0);
     if outer <= 0.0 {
@@ -65,14 +97,12 @@ pub fn quad_pixel(
     } else {
         1.0
     };
-    // Premultiply each, then mix border into background by `inner`.
+    // Mix the premultiplied border into the fill by `inner`.
+    let border = premultiplied(border);
     let mut out = [0.0; 4];
-    let ba = background[3];
-    let ea = border[3];
-    for i in 0..3 {
-        out[i] = (background[i] * ba * inner + border[i] * ea * (1.0 - inner)) * outer;
+    for i in 0..4 {
+        out[i] = (fill[i] * inner + border[i] * (1.0 - inner)) * outer;
     }
-    out[3] = (ba * inner + ea * (1.0 - inner)) * outer;
     out
 }
 
@@ -102,6 +132,25 @@ mod tests {
         assert_eq!(inside, [1.0, 0.0, 0.0, 1.0]);
         let edge = quad_pixel(10.0, 0.0, 10.0, 10.0, 0.0, 0.0, 0.0, c, c);
         assert!((edge[3] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_gradient_runs_corner_to_corner_along_its_angle() {
+        // Left to right across a 20 × 10 box.
+        assert_eq!(gradient_position(-10.0, 0.0, 10.0, 5.0, 0.0), 0.0);
+        assert_eq!(gradient_position(10.0, 3.0, 10.0, 5.0, 0.0), 1.0);
+        assert!((gradient_position(0.0, -5.0, 10.0, 5.0, 0.0) - 0.5).abs() < 1e-6);
+        // Top to bottom.
+        let down = std::f32::consts::FRAC_PI_2;
+        assert!(gradient_position(0.0, -5.0, 10.0, 5.0, down) < 1e-6);
+        assert!((gradient_position(0.0, 5.0, 10.0, 5.0, down) - 1.0).abs() < 1e-6);
+        // Halfway between two colours, premultiplied.
+        let m = mix(
+            premultiplied([1.0, 0.0, 0.0, 1.0]),
+            premultiplied([0.0, 0.0, 1.0, 0.0]),
+            0.5,
+        );
+        assert_eq!(m, [0.5, 0.0, 0.0, 0.5]);
     }
 
     #[test]

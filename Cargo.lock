@@ -2409,6 +2409,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-misc",
  "winit",
+ "zeno",
  "zeroize",
 ]
 

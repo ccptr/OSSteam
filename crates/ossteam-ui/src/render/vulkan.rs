@@ -39,8 +39,9 @@ const IMAGE_SPV: &[u8] = include_bytes!("../../shaders/image.spv");
 const MAX_IMAGES: u32 = 4096;
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
-/// Bytes per quad instance: bounds, clip, background, border colour, params.
-const QUAD_STRIDE: u32 = 5 * 16;
+/// Bytes per quad instance: bounds, clip, background, border colour,
+/// params, the background's end colour.
+const QUAD_STRIDE: u32 = 6 * 16;
 /// Bytes per glyph instance: dest, atlas slot, colour, clip.
 const GLYPH_STRIDE: u32 = 4 * 16;
 /// Bytes per image instance: dest, clip, params (opacity).
@@ -441,7 +442,7 @@ impl VulkanRenderer {
                 )
                 .map_err(vk_err("creating the glyph pipeline layout"))?;
             self.quad_pipeline =
-                self.create_pipeline(QUAD_SPV, self.quad_layout, QUAD_STRIDE, 5)?;
+                self.create_pipeline(QUAD_SPV, self.quad_layout, QUAD_STRIDE, 6)?;
             self.glyph_pipeline =
                 self.create_pipeline(GLYPH_SPV, self.glyph_layout, GLYPH_STRIDE, 4)?;
             // Images bind one texture each, through the glyphs' layout.
@@ -1046,10 +1047,12 @@ impl VulkanRenderer {
                         push_vec4(&mut self.bytes, clip);
                         push_vec4(&mut self.bytes, q.background.to_array());
                         push_vec4(&mut self.bytes, q.border_color.to_array());
+                        let (end, angle) = q.gradient_end();
                         push_vec4(
                             &mut self.bytes,
-                            [q.corner_radius, q.border_width, q.blur, 0.0],
+                            [q.corner_radius, q.border_width, q.blur, angle],
                         );
+                        push_vec4(&mut self.bytes, end.to_array());
                         Kind::Quad
                     }
                     Primitive::Image(i) => {

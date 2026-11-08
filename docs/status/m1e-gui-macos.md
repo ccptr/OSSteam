@@ -1,6 +1,6 @@
 ---
 name: m1e-gui-macos
-description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07; logged-in checks, macOS runs and §20 rows left
+description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07, then made Steam-like on branch gui-steam-look 2026-11-08 (gui.md §1.1 awaits sign-off); logged-in checks, macOS runs and §20 rows left
 metadata:
   type: project
 ---
@@ -39,6 +39,23 @@ which changes under the parallel suite.
   software), first frame 27 ms, no idle wakeups in 10 s; Windows clippy
   and the macOS check clean. On `main` the same day. The m1e.md rows run before it were run on
   the old layout.
+
+- 2026-11-08, at the maintainer's request, on branch `gui-steam-look`
+  (not pushed): the GUI follows the official desktop client's layout,
+  sizes and dark colours, with ossteam's own icons, open font and no
+  Valve art (gui.md §1.1, a spec change that needs the maintainer's
+  sign-off; SPEC.md unchanged). `ossteam-ui` gained linear gradients
+  (both renderers) and icons from SVG path data (zeno). Login opens on
+  account tiles (gui.md §4.1); the light palette stays (GUI-4). Checked
+  on a headless sway against the real daemon (test account) and the
+  gui_states bench, by keyboard and a virtual pointer, both palettes.
+  On Hyprland (DP-1, 180 Hz, scale 1.33), release: 10k scroll worst
+  frame 3.3 ms in both renderers, none over 16 ms, at most one missed
+  5.6 ms refresh a run; first frame at most 34 ms (Vulkan), 48 ms
+  (software); idle, nothing wakes in 10 s on the headless sway (on
+  Hyprland the main thread wakes about once a second, for its pings).
+  Windows clippy and the macOS check of ossteam-ui and ossteam-gui
+  clean.
 
 Left: the rest of the logged-in GUI checks (m1e.md), the macOS
 acceptance runs ([hardware-mac-windows](hardware-mac-windows.md)), and

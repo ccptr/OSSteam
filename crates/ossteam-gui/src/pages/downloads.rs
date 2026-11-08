@@ -3,21 +3,29 @@
 
 use std::time::Instant;
 
-use ossteam_ipc::v1::{self, JobState};
-use ossteam_ui::element::{FocusHandle, ScrollHandle, panel, text};
-use ossteam_ui::style::{Align, Styled};
+use ossteam_ipc::v1::{self, AssetKind, JobState};
+use ossteam_ui::element::{FocusHandle, ScrollHandle, image, panel, text};
+use ossteam_ui::scene::Color;
+use ossteam_ui::style::{Align, Edges, Length, Styled};
 use ossteam_ui::window::ViewCx;
 
 use crate::format;
 use crate::gui::Gui;
-use crate::model::Model;
+use crate::icons::{self, icon};
+use crate::model::{Asset, Model};
 use crate::queue::{self, Move};
 use crate::rate;
 use crate::theme::Palette;
+use crate::thumbnails::{Fit, Thumbnail};
 use crate::widgets::{
-    self, El, SEMIBOLD, Tone, button, error_text, muted, page_title, pill, progress_bar,
-    scrolling_page, section,
+    self, El, SEMIBOLD, SMALL, Tone, button, error_text, heading_line, muted, pill, progress_bar,
+    scrolling_page,
 };
+
+/// The band at the top of the page (`gui.md` §1.1), and the app's header
+/// image in it.
+const BAND_HEIGHT: f32 = 200.0;
+const HEADER_IMAGE: (f32, f32) = (230.0, 107.0);
 
 #[derive(Default)]
 pub struct DownloadsPage {
@@ -246,57 +254,191 @@ pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Pa
         .children(w.errors.into_iter().map(|e| error_text(p, e)))
 }
 
-/// The running job at the top of the Downloads page, larger.
-fn featured(m: &Model, job: &v1::Job, position: (usize, usize), p: Palette) -> El {
-    let w = words(m, job);
-    let pct = w
-        .fraction
-        .map(|f| format!("{:.0}%", f * 100.))
-        .unwrap_or_else(|| "…".to_owned());
-    widgets::card(p)
-        .pad(22.0)
-        .gap(16.0)
+/// A fact of the running job at the right of the band: an icon and a
+/// label in small capitals over the value.
+fn band_stat(p: Palette, glyph: ossteam_ui::icon::Icon, label: &str, value: String) -> El {
+    panel()
+        .row()
+        .align(Align::Start)
+        .gap(6.0)
+        .no_shrink()
+        .child(icon(glyph, 14.0, p.accent))
         .child(
+            panel()
+                .gap(1.0)
+                .child(
+                    text(label.to_uppercase())
+                        .font_size(widgets::LABEL)
+                        .font_weight(widgets::BOLD)
+                        .text_color(p.muted),
+                )
+                .child(
+                    text(value)
+                        .font_size(widgets::TEXT)
+                        .font_weight(widgets::BOLD)
+                        .nowrap(),
+                ),
+        )
+}
+
+/// The app's header image in the band, or nothing until it arrives.
+fn header_image(g: &Gui, m: &Model, app_id: u32, scale: f32) -> Option<El> {
+    let device = |points: f32| (points * scale).round() as u32;
+    let Asset::Ready(path) = m.asset(app_id, AssetKind::Header, scale > 1.0) else {
+        return None;
+    };
+    match g.artwork.get(
+        &path,
+        (device(HEADER_IMAGE.0), device(HEADER_IMAGE.1)),
+        Fit::Cover,
+    ) {
+        Thumbnail::Ready(img) => Some(
+            panel()
+                .size(HEADER_IMAGE.0, HEADER_IMAGE.1)
+                .no_shrink()
+                .radius(widgets::RADIUS)
+                .clip()
+                .child(image(img).fill().radius(widgets::RADIUS)),
+        ),
+        Thumbnail::Loading | Thumbnail::Failed => None,
+    }
+}
+
+/// The band at the top of the page: the running job, larger, with its
+/// rate and time left at the right; or, with none running, what the
+/// queue holds and Update all.
+fn band(
+    g: &Gui,
+    m: &Model,
+    running: Option<(&v1::Job, (usize, usize))>,
+    p: Palette,
+    cx: &ViewCx,
+) -> El {
+    let logged_in = m.store.account().is_some();
+    let update_all = button(p, "update-all", "Update all")
+        .secondary()
+        .disabled(!logged_in)
+        .on_click(|g, _| update_all(g));
+    let content = match running {
+        Some((job, position)) => {
+            let w = words(m, job);
+            let pct = w
+                .fraction
+                .map(|f| format!("{:.0}%", f * 100.))
+                .unwrap_or_else(|| "…".to_owned());
+            let mut stats = panel().row().gap(28.0).align(Align::Start);
+            if let Some(r) = m.rates.get(job.job_id) {
+                if let Some(bps) = r.per_second() {
+                    stats = stats.child(band_stat(
+                        p,
+                        icons::RATE,
+                        "Rate",
+                        format!("{}/s", format::size(bps as u64)),
+                    ));
+                }
+                let progress = job.progress.unwrap_or_default();
+                if let Some(left) =
+                    r.time_left(std::time::Instant::now(), crate::rate::remaining(&progress))
+                {
+                    stats = stats.child(band_stat(
+                        p,
+                        icons::CLOCK,
+                        "Time left",
+                        format::duration(left),
+                    ));
+                }
+            }
             panel()
                 .row()
                 .align(Align::Center)
-                .gap(10.0)
+                .gap(24.0)
+                .when_some(header_image(g, m, job.app_id, cx.scale), |d, h| d.child(h))
                 .child(
                     panel()
                         .grow()
                         .min_width(0.0)
-                        .gap(4.0)
-                        .child(text(w.name).font_size(widgets::TITLE).font_weight(SEMIBOLD))
+                        .gap(10.0)
                         .child(
                             panel()
                                 .row()
-                                .gap(6.0)
+                                .align(Align::Center)
+                                .gap(8.0)
+                                .child(
+                                    text(w.name)
+                                        .font_size(widgets::TITLE)
+                                        .font_weight(SEMIBOLD)
+                                        .min_width(0.0),
+                                )
                                 .child(pill(p, format::kind(job.kind()), Tone::Neutral))
                                 .child(pill(p, format::state(job.state()), Tone::Accent)),
-                        ),
+                        )
+                        .child(widgets::progress_bar_of(p, w.fraction, 8.0, p.accent))
+                        .child(
+                            panel()
+                                .row()
+                                .align(Align::Center)
+                                .gap(14.0)
+                                .child(
+                                    text(pct)
+                                        .font_size(widgets::HEADING)
+                                        .font_weight(widgets::BOLD),
+                                )
+                                .child(muted(p, w.detail).grow().min_width(0.0))
+                                .child(job_buttons(job, Some(position), p)),
+                        )
+                        .children(w.errors.into_iter().map(|e| error_text(p, e))),
                 )
-                .child(job_buttons(job, Some(position), p)),
-        )
-        .child(widgets::progress_bar_of(p, w.fraction, 10.0, p.accent))
-        .child(
+                .child(stats)
+        }
+        None => {
+            let q = queue::queue(m.store.jobs.values());
+            let words = match queue::counts(&q) {
+                c if c.is_empty() => "Nothing is downloading.".to_owned(),
+                c => format!("Nothing is downloading: {c}."),
+            };
             panel()
                 .row()
-                .align(Align::End)
+                .align(Align::Center)
                 .gap(16.0)
                 .child(
-                    text(pct)
-                        .font_size(widgets::DISPLAY)
-                        .font_weight(widgets::BOLD),
+                    text(words)
+                        .font_size(widgets::HEADING)
+                        .text_color(p.muted)
+                        .grow()
+                        .min_width(0.0),
                 )
-                .child(muted(p, w.detail).grow().min_width(0.0))
-                .when_some(w.speed, |d, s| {
-                    d.child(text(s).font_size(widgets::HEADING).font_weight(500))
-                }),
+                .child(update_all)
+        }
+    };
+    // Near black, with a blue glow at the left.
+    let glow = if p.dark {
+        Color::rgb(0x0b2a55)
+    } else {
+        Color::rgb(0xc9ddf3)
+    };
+    panel()
+        .fill_width()
+        .height(BAND_HEIGHT)
+        .no_shrink()
+        .justify(ossteam_ui::style::Justify::Center)
+        .pad_xy(32.0, 0.0)
+        .background(p.band)
+        .child(
+            panel()
+                .absolute()
+                .inset(Edges {
+                    left: Length::Px(0.0),
+                    top: Length::Px(0.0),
+                    ..Edges::all(Length::Auto)
+                })
+                .width(Length::Fraction(0.3))
+                .fill_height()
+                .background_gradient(glow, p.band, 0.0),
         )
-        .children(w.errors.into_iter().map(|e| error_text(p, e)))
+        .child(content)
 }
 
-/// Jobs in a card, a line between each.
+/// Jobs as rows on bands of their own, a line between each.
 fn job_list(rows: Vec<El>, p: Palette) -> El {
     let mut card = widgets::card(p).gap(10.0).pad_xy(18.0, 10.0);
     for (i, r) in rows.into_iter().enumerate() {
@@ -308,59 +450,53 @@ fn job_list(rows: Vec<El>, p: Palette) -> El {
     card
 }
 
-pub fn view(g: &Gui, m: &Model, p: Palette, _cx: &ViewCx) -> El {
+pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     let logged_in = m.store.account().is_some();
     let queue = queue::queue(m.store.jobs.values());
     let history = queue::history(m.store.jobs.values());
     let len = queue.len();
     let running = queue.iter().position(|j| j.state() == JobState::Running);
 
-    let sub = match len {
-        0 => "Nothing is queued.".to_owned(),
-        1 => "1 job in the queue.".to_owned(),
-        n => format!("{n} jobs in the queue."),
-    };
     let up_next: Vec<El> = queue
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != running)
         .map(|(i, j)| job_row(m, j, Some((i, len)), p))
         .collect();
+    let waiting = up_next.len();
     let up_next: El = if up_next.is_empty() {
-        widgets::card(p).child(widgets::empty_state(
+        panel().pad_xy(14.0, 4.0).child(muted(
             p,
-            "Nothing waiting",
-            "Installs, updates and verifies you start wait here.",
+            "There are no jobs waiting. Installs, updates and verifies wait here.",
         ))
     } else {
         job_list(up_next, p)
     };
     let done: El = if history.is_empty() {
-        widgets::card(p).child(widgets::empty_state(
-            p,
-            "No finished jobs",
-            "Jobs finished since ossteamd started show here.",
-        ))
+        panel()
+            .pad_xy(14.0, 4.0)
+            .child(muted(p, "Jobs finished since ossteamd started show here."))
     } else {
         job_list(history.iter().map(|j| job_row(m, j, None, p)).collect(), p)
     };
+    let auto = m
+        .store
+        .setting("content.auto_update")
+        .map(|s| s.value == "true");
+    let auto = auto.map(|on| {
+        text(if on {
+            "Automatic updates on"
+        } else {
+            "Automatic updates off"
+        })
+        .font_size(SMALL)
+        .text_color(p.muted)
+        .nowrap()
+    });
 
     let body = panel()
-        .gap(24.0)
-        .pad(32.0)
-        .child(
-            panel()
-                .row()
-                .align(Align::Center)
-                .gap(12.0)
-                .child(page_title(p, "Downloads", Some(sub)))
-                .child(
-                    button(p, "update-all", "Update all")
-                        .secondary()
-                        .disabled(!logged_in)
-                        .on_click(|g, _| update_all(g)),
-                ),
-        )
+        .gap(18.0)
+        .pad_xy(28.0, 24.0)
         .when_some(g.downloads.update_all_error.clone(), |d, e| {
             d.child(error_text(p, e))
         })
@@ -371,18 +507,35 @@ pub fn view(g: &Gui, m: &Model, p: Palette, _cx: &ViewCx) -> El {
                 Tone::Warning,
             ))
         })
-        .when_some(running, |d, i| {
-            d.child(section(
-                p,
-                "Downloading",
-                featured(m, queue[i], (i, len), p),
-            ))
-        })
-        .child(section(p, "Up next", up_next))
-        .child(section(p, "Completed", done));
+        .child(
+            panel()
+                .row()
+                .align(Align::Center)
+                .gap(12.0)
+                .child(heading_line(p, "Up next", Some(waiting.to_string())).grow())
+                .when_some(auto, |d, a| d.child(a))
+                .when(running.is_some(), |d| {
+                    d.child(
+                        button(p, "update-all", "Update all")
+                            .secondary()
+                            .small()
+                            .disabled(!logged_in)
+                            .on_click(|g, _| update_all(g)),
+                    )
+                }),
+        )
+        .child(up_next)
+        .child(heading_line(
+            p,
+            "Completed",
+            Some(history.len().to_string()),
+        ))
+        .child(done);
     scrolling_page(&g.downloads.scroll)
         .id("downloads-page")
         .focus(page_focus())
         .fill()
-        .child(widgets::centred(1000.0, body))
+        .background(p.background)
+        .child(band(g, m, running.map(|i| (queue[i], (i, len))), p, cx))
+        .child(body)
 }

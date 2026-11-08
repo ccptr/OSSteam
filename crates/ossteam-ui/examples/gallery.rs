@@ -26,7 +26,11 @@ use ossteam_ui::window::{App, Cx, Timer, ViewCx};
 
 const ROWS: usize = 10_000;
 /// A magnifying glass, as lines.
-const SEARCH: Icon = Icon::stroke("M 10 10 L 14 14 M 11 6.5 A 4.5 4.5 0 1 1 2 6.5 A 4.5 4.5 0 1 1 11 6.5 Z", 16.0, 1.6);
+const SEARCH: Icon = Icon::stroke(
+    "M 10 10 L 14 14 M 11 6.5 A 4.5 4.5 0 1 1 2 6.5 A 4.5 4.5 0 1 1 11 6.5 Z",
+    16.0,
+    1.6,
+);
 
 #[derive(Clone, Copy)]
 struct Palette {

@@ -9,12 +9,14 @@
 //! keeps the focus, and so does one disabled while its own action runs.
 
 use ossteam_ui::element::{Element, FocusHandle, ScrollHandle, canvas, panel, text, text_input};
+use ossteam_ui::icon::Icon;
 use ossteam_ui::scene::{Color, Quad, Rect};
 use ossteam_ui::style::{Align, CursorIcon, Edges, Justify, Length, Styled};
 use ossteam_ui::text_field::{FieldStyle, TextField};
 use ossteam_ui::window::{Cx, ViewCx};
 
 use crate::gui::Gui;
+use crate::icons;
 use crate::theme::Palette;
 
 pub type El = Element<Gui>;
@@ -28,11 +30,13 @@ pub const LABEL: f32 = 11.0;
 pub const HEADING: f32 = 16.0;
 pub const TITLE: f32 = 22.0;
 pub const DISPLAY: f32 = 30.0;
+/// The page words of the top bar.
+pub const NAV: f32 = 19.0;
 pub const SEMIBOLD: u16 = 600;
 pub const BOLD: u16 = 700;
-/// The corner radius of controls; cards take [`CARD_RADIUS`].
-pub const RADIUS: f32 = 6.0;
-pub const CARD_RADIUS: f32 = 10.0;
+/// The corner radius of controls and cards: nearly square (`gui.md` §1.1).
+pub const RADIUS: f32 = 3.0;
+pub const CARD_RADIUS: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -66,6 +70,7 @@ pub struct Button {
     full_width: bool,
     block: bool,
     middle: bool,
+    icon: Option<Icon>,
     tip: Option<String>,
     focus: Option<FocusHandle>,
     on_click: Option<Handler>,
@@ -83,6 +88,7 @@ pub fn button(p: Palette, id: impl Into<String>, label: impl Into<String>) -> Bu
         full_width: false,
         block: false,
         middle: false,
+        icon: None,
         tip: None,
         focus: None,
         on_click: None,
@@ -157,6 +163,12 @@ impl Button {
         self
     }
 
+    /// An icon before the label.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
     /// Takes focus through `focus` instead of the handle named after its
     /// id.
     pub fn focus(mut self, focus: FocusHandle) -> Self {
@@ -173,23 +185,30 @@ impl Button {
 impl From<Button> for El {
     fn from(b: Button) -> El {
         let p = b.p;
-        let (bg, fg) = match b.kind {
-            Kind::Primary => (p.accent, p.on_accent),
-            Kind::Success => (p.success, p.on_success),
-            Kind::Secondary => (p.surface_raised, p.text),
-            Kind::Danger => (p.surface_raised, p.error),
-            Kind::Ghost if b.selected => (p.selection, p.text),
-            Kind::Ghost => (Color::TRANSPARENT, p.text),
+        // The main buttons are gradients (`gui.md` §1.1); under the
+        // pointer they turn to their lighter end, flat.
+        let (bg, end, fg, hover) = match b.kind {
+            Kind::Primary => (
+                p.accent_light,
+                Some((p.accent_end, 0.0)),
+                p.on_accent,
+                p.accent,
+            ),
+            Kind::Success => (
+                p.success,
+                Some((p.success_end, 90.0)),
+                p.on_success,
+                p.success,
+            ),
+            Kind::Secondary => (p.surface_raised, None, p.text, p.hover),
+            Kind::Danger => (p.surface_raised, None, p.error, p.hover),
+            Kind::Ghost if b.selected => (p.selection, None, p.text, p.selection),
+            Kind::Ghost => (Color::TRANSPARENT, None, p.text, p.hover),
         };
-        let hover = match b.kind {
-            Kind::Primary | Kind::Success => bg.with_alpha(0.85),
-            Kind::Ghost if b.selected => p.selection,
-            _ => p.hover,
-        };
-        let (height, pad, font, weight) = match b.size {
-            Size::Small => (26.0, 8.0, SMALL, 400),
-            Size::Normal => (32.0, 14.0, TEXT, 500),
-            Size::Large => (44.0, 28.0, HEADING, SEMIBOLD),
+        let (height, pad, font, weight, icon_size) = match b.size {
+            Size::Small => (24.0, 8.0, SMALL, 400, 12.0),
+            Size::Normal => (30.0, 14.0, TEXT, 400, 14.0),
+            Size::Large => (44.0, 26.0, 18.0, 500, 18.0),
         };
         let enabled = !b.disabled;
         let focus = b.focus.unwrap_or_else(|| FocusHandle::named(b.id.as_str()));
@@ -199,11 +218,16 @@ impl From<Button> for El {
             .tab_stop(enabled)
             .row()
             .center()
+            .gap(if b.size == Size::Large { 12.0 } else { 7.0 })
             .height(height)
             .pad_xy(pad, 0.0)
             .radius(RADIUS)
-            .border(2.0, Color::TRANSPARENT)
-            .background(bg)
+            .border(2.0, Color::TRANSPARENT);
+        e = match end {
+            Some((end, angle)) => e.background_gradient(bg, end, angle),
+            None => e.background(bg),
+        };
+        let mut e = e
             .text_color(fg)
             .font_size(font)
             .font_weight(weight)
@@ -221,15 +245,50 @@ impl From<Button> for El {
             })
             .when(b.disabled, |e| e.opacity(0.45))
             .when_some(b.tip, |e, t| e.tooltip(t))
+            .when_some(b.icon, |e, i| e.child(icons::icon(i, icon_size, fg)))
             .child(text(b.label));
         if enabled && let Some(f) = b.on_click {
+            let lighter = matches!(b.kind, Kind::Primary | Kind::Success);
             e = e
                 .cursor(CursorIcon::Pointer)
-                .hover_style(move |s| s.background(hover))
+                .hover_style(move |s| {
+                    if lighter {
+                        s.background(hover).opacity(0.92)
+                    } else {
+                        s.background(hover)
+                    }
+                })
                 .on_click(f);
         }
         e
     }
+}
+
+/// A square button with only an icon, for the lesser actions of a bar.
+pub fn icon_button(
+    p: Palette,
+    id: &str,
+    icon: Icon,
+    tip: impl Into<String>,
+    f: impl Fn(&mut Gui, &mut Cx<Gui>) + 'static,
+) -> El {
+    let hover = p.hover;
+    panel()
+        .id(id)
+        .focus(FocusHandle::named(id))
+        .tab_stop(true)
+        .size(32.0, 32.0)
+        .no_shrink()
+        .center()
+        .radius(RADIUS)
+        .border(2.0, Color::TRANSPARENT)
+        .background(p.surface_raised)
+        .cursor(CursorIcon::Pointer)
+        .hover_style(move |s| s.background(hover))
+        .focus_style(move |s| s.border_color(p.focus_ring))
+        .tooltip(tip)
+        .on_click(f)
+        .child(icons::icon(icon, 16.0, p.text))
 }
 
 /// An on/off switch, with its label after it unless the label is empty.
@@ -262,12 +321,11 @@ impl Switch {
 impl From<Switch> for El {
     fn from(s: Switch) -> El {
         let p = s.p;
-        let track = if s.on { p.accent } else { p.hover };
-        let knob = panel().size(16.0, 16.0).radius(8.0).background(if s.on {
-            p.on_accent
-        } else {
-            p.muted
-        });
+        let track = if s.on { p.accent } else { p.surface_raised };
+        let knob = panel()
+            .size(16.0, 16.0)
+            .radius(8.0)
+            .background(Color::rgb(0xffffff));
         let mut e = panel()
             .id(s.id.as_str())
             .focus(FocusHandle::named(s.id.as_str()))
@@ -348,7 +406,7 @@ impl From<Choice> for El {
     fn from(c: Choice) -> El {
         let p = c.p;
         let enabled = !c.disabled;
-        let ring = if c.chosen { p.accent } else { p.faint };
+        let ring = if c.chosen { p.accent } else { p.muted };
         let marker = panel()
             .size(16.0, 16.0)
             .no_shrink()
@@ -378,7 +436,7 @@ impl From<Choice> for El {
             .align(Align::Start)
             .gap(10.0)
             .pad_xy(10.0, 8.0)
-            .radius(8.0)
+            .radius(RADIUS)
             .border(2.0, Color::TRANSPARENT)
             .focus_style(move |s| s.border_color(p.focus_ring))
             .when(c.chosen, |e| e.background(p.selection))
@@ -396,7 +454,7 @@ impl From<Choice> for El {
     }
 }
 
-/// A filter that is on or off, drawn as a rounded chip.
+/// A filter that is on or off, drawn as a small toggle button.
 pub fn chip(
     p: Palette,
     id: &str,
@@ -411,11 +469,12 @@ pub fn chip(
         .tab_stop(true)
         .row()
         .center()
-        .height(26.0)
+        .height(28.0)
+        .grow()
         .pad_xy(10.0, 0.0)
-        .radius(13.0)
-        .border(1.0, if on { p.accent } else { p.border })
-        .background(if on { p.selection } else { Color::TRANSPARENT })
+        .radius(RADIUS)
+        .border(2.0, Color::TRANSPARENT)
+        .background(if on { p.selection } else { p.surface })
         .text_color(if on { p.text } else { p.muted })
         .font_size(SMALL)
         .font_weight(500)
@@ -427,8 +486,8 @@ pub fn chip(
         .child(text(label))
 }
 
-/// A page of the top bar: its label, a count when there is one, and a
-/// line under the page shown.
+/// A page of the top bar: its name in large capitals, a count when there
+/// is one, and a line under the page shown (`gui.md` §1.1).
 pub fn nav_tab(
     p: Palette,
     id: &str,
@@ -437,18 +496,19 @@ pub fn nav_tab(
     count: Option<usize>,
     f: impl Fn(&mut Gui, &mut Cx<Gui>) + 'static,
 ) -> El {
-    let hover = p.text;
+    let hover = p.accent;
+    let colour = if selected { p.accent } else { p.text };
     panel()
         .id(id)
         .focus(FocusHandle::named(id))
         .tab_stop(true)
         .fill_height()
-        .pad_xy(12.0, 0.0)
+        .pad_xy(10.0, 0.0)
         .radius(RADIUS)
         .border(2.0, Color::TRANSPARENT)
-        .text_color(if selected { p.text } else { p.muted })
-        .font_size(TEXT)
-        .font_weight(if selected { SEMIBOLD } else { 500 })
+        .text_color(colour)
+        .font_size(NAV)
+        .font_weight(SEMIBOLD)
         .nowrap()
         .cursor(CursorIcon::Pointer)
         .hover_style(move |s| s.text_color(hover))
@@ -460,21 +520,24 @@ pub fn nav_tab(
                 .row()
                 .align(Align::Center)
                 .gap(6.0)
-                .child(text(label))
+                .child(text(label.to_uppercase()))
                 .when_some(count, |d, n| d.child(pill(p, n.to_string(), Tone::Accent))),
         )
-        .child(panel().grow())
         .child(
             panel()
                 .fill_width()
                 .height(3.0)
-                .radius(1.5)
+                .margin(Edges {
+                    top: 2.0,
+                    ..Edges::default()
+                })
                 .background(if selected {
                     p.accent
                 } else {
                     Color::TRANSPARENT
                 }),
         )
+        .child(panel().height(6.0))
 }
 
 /// The colour of a pill.
@@ -505,8 +568,8 @@ pub fn pill(p: Palette, s: impl Into<String>, tone: Tone) -> El {
     text(s)
         .nowrap()
         .no_shrink()
-        .pad_xy(7.0, 1.0)
-        .radius(RADIUS)
+        .pad_xy(6.0, 1.0)
+        .radius(2.0)
         .background(c.with_alpha(if p.dark { 0.18 } else { 0.12 }))
         .text_color(c)
         .font_size(LABEL)
@@ -517,8 +580,8 @@ pub fn pill(p: Palette, s: impl Into<String>, tone: Tone) -> El {
 pub fn badge(s: impl Into<String>, bg: Color, fg: Color) -> El {
     text(s)
         .nowrap()
-        .pad_xy(7.0, 1.0)
-        .radius(RADIUS)
+        .pad_xy(6.0, 1.0)
+        .radius(2.0)
         .background(bg)
         .text_color(fg)
         .font_size(LABEL)
@@ -534,7 +597,7 @@ pub fn dot(color: Color, size: f32) -> El {
         .background(color)
 }
 
-/// A round picture standing in for an account: its first letter on a
+/// A square picture standing in for an account: its first letter on a
 /// colour taken from its id.
 pub fn avatar(name: &str, id: u64, size: f32) -> El {
     const COLOURS: [u32; 6] = [0x4c6ef5, 0x2f9e44, 0xe8590c, 0xae3ec9, 0x1098ad, 0xd6336c];
@@ -547,7 +610,7 @@ pub fn avatar(name: &str, id: u64, size: f32) -> El {
         .size(size, size)
         .no_shrink()
         .center()
-        .radius(size / 2.0)
+        .radius((size * 0.08).max(2.0))
         .background(Color::rgb(COLOURS[(id % COLOURS.len() as u64) as usize]))
         .text_color(Color::rgb(0xffffff))
         .font_size((size * 0.45).round())
@@ -568,13 +631,17 @@ pub fn progress_bar_of(p: Palette, fraction: Option<f32>, height: f32, color: Co
         .row()
         .fill_width()
         .height(height)
-        .radius(height / 2.0)
-        .background(p.hover)
+        .radius(1.0)
+        .background(if p.dark {
+            Color::rgb(0x0e1116)
+        } else {
+            p.hover
+        })
         .child(
             panel()
                 .width(Length::Fraction(f))
                 .fill_height()
-                .radius(height / 2.0)
+                .radius(1.0)
                 .background(color),
         )
 }
@@ -585,6 +652,7 @@ pub fn progress_bar_of(p: Palette, fraction: Option<f32>, height: f32, color: Co
 pub struct Field {
     outer: El,
     input: El,
+    lead: Option<El>,
 }
 
 pub fn text_field(
@@ -602,13 +670,21 @@ pub fn text_field(
     let focused = cx.is_focused(focus);
     Field {
         outer: panel()
-            .height(36.0)
+            .height(38.0)
             .pad_xy(10.0, 0.0)
             .justify(Justify::Center)
-            .radius(RADIUS)
-            .border(2.0, if focused { p.focus_ring } else { p.border })
-            .background(if focused { p.surface } else { p.surface_raised }),
+            .radius(2.0)
+            .border(
+                2.0,
+                if focused {
+                    p.focus_ring
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
+            .background(p.field),
         input: text_input(focus, style, field).fill_width().font_size(TEXT),
+        lead: None,
     }
 }
 
@@ -622,6 +698,12 @@ impl Field {
     /// The text changed.
     pub fn on_change(mut self, f: impl Fn(&mut Gui, &mut Cx<Gui>) + 'static) -> Self {
         self.input = self.input.on_change(f);
+        self
+    }
+
+    /// An icon before the text, such as the search's magnifier.
+    pub fn icon(mut self, p: Palette, icon: Icon) -> Self {
+        self.lead = Some(icons::icon(icon, 16.0, p.muted));
         self
     }
 
@@ -640,16 +722,25 @@ impl Styled for Field {
 
 impl From<Field> for El {
     fn from(f: Field) -> El {
-        f.outer.child(f.input)
+        match f.lead {
+            Some(lead) => f
+                .outer
+                .row()
+                .align(Align::Center)
+                .gap(8.0)
+                .child(lead)
+                .child(f.input),
+            None => f.outer.child(f.input),
+        }
     }
 }
 
-/// A field with its label above it.
+/// A field with its label above it, in small capitals.
 pub fn labelled(p: Palette, label: impl Into<String>, field: impl Into<El>) -> El {
     panel()
         .gap(6.0)
         .child(
-            text(label)
+            text(label.into().to_uppercase())
                 .font_size(SMALL)
                 .font_weight(500)
                 .text_color(p.muted),
@@ -682,7 +773,7 @@ pub fn qr_code(p: Palette, data: &str, side: f32) -> El {
     };
     panel()
         .size(side, side)
-        .radius(8.0)
+        .radius(6.0)
         .clip()
         .background(Color::rgb(0xffffff))
         .child(
@@ -739,27 +830,55 @@ pub fn section(p: Palette, title: impl Into<String>, content: impl Into<El>) -> 
         .child(content)
 }
 
-/// The small label of a section.
+/// The small label of a section, in capitals.
 pub fn section_label(p: Palette, title: impl Into<String>) -> El {
     text(title.into().to_uppercase())
-        .font_size(LABEL)
-        .font_weight(BOLD)
-        .text_color(p.faint)
+        .font_size(13.0)
+        .font_weight(500)
+        .text_color(p.muted)
 }
 
-/// A rounded box for a group of controls.
+/// A box for a group of controls: no border, nearly square corners.
 pub fn card(p: Palette) -> El {
     panel()
         .gap(14.0)
-        .pad(18.0)
+        .pad(16.0)
         .radius(CARD_RADIUS)
-        .border(1.0, p.border)
         .background(p.surface)
 }
 
-/// A card with a heading.
+/// A card under a heading in small capitals.
 pub fn titled_card(p: Palette, title: impl Into<String>) -> El {
-    card(p).child(text(title).font_size(TEXT).font_weight(SEMIBOLD))
+    card(p).child(section_label(p, title))
+}
+
+/// A heading with a count in grey after it and a line to the right edge:
+/// the library's grid and the lists of Downloads.
+pub fn heading_line(p: Palette, title: impl Into<String>, count: Option<String>) -> El {
+    panel()
+        .row()
+        .align(Align::Center)
+        .gap(10.0)
+        .fill_width()
+        .child(text(title).font_size(20.0).font_weight(500).nowrap())
+        .when_some(count, |d, c| {
+            d.child(
+                text(format!("({c})"))
+                    .font_size(17.0)
+                    .text_color(p.muted)
+                    .nowrap(),
+            )
+        })
+        .child(
+            panel()
+                .grow()
+                .height(1.0)
+                .margin(Edges {
+                    left: 6.0,
+                    ..Edges::default()
+                })
+                .background(p.line),
+        )
 }
 
 /// A thin line between the rows of a list.
@@ -768,7 +887,7 @@ pub fn divider(p: Palette) -> El {
         .fill_width()
         .height(1.0)
         .no_shrink()
-        .background(p.border)
+        .background(p.line)
 }
 
 /// A label and its value on one line.
@@ -784,15 +903,16 @@ pub fn row(p: Palette, label: impl Into<String>, value: impl Into<String>) -> El
 /// A label over a value, for the facts in a row of them.
 pub fn stat(p: Palette, label: impl Into<String>, value: impl Into<String>) -> El {
     panel()
-        .gap(2.0)
+        .gap(1.0)
         .no_shrink()
         .child(
             text(label.into().to_uppercase())
-                .font_size(LABEL)
-                .font_weight(BOLD)
-                .text_color(p.faint),
+                .font_size(13.0)
+                .font_weight(500)
+                .text_color(p.text)
+                .nowrap(),
         )
-        .child(text(value).font_size(TEXT).font_weight(500).nowrap())
+        .child(text(value).font_size(SMALL).text_color(p.muted).nowrap())
 }
 
 pub fn muted(p: Palette, s: impl Into<String>) -> El {
@@ -815,7 +935,7 @@ pub fn callout(p: Palette, s: impl Into<String>, tone: Tone) -> El {
         .row()
         .gap(10.0)
         .pad(12.0)
-        .radius(8.0)
+        .radius(RADIUS)
         .background(c.with_alpha(if p.dark { 0.12 } else { 0.08 }))
         .border(1.0, c.with_alpha(0.35))
         .child(
@@ -833,21 +953,6 @@ pub fn callout(p: Palette, s: impl Into<String>, tone: Tone) -> El {
                 .font_size(TEXT)
                 .text_color(p.text),
         )
-}
-
-/// A page title.
-pub fn title(s: impl Into<String>) -> El {
-    text(s).font_size(TITLE).font_weight(SEMIBOLD)
-}
-
-/// A page's title with a line of muted text under it.
-pub fn page_title(p: Palette, s: impl Into<String>, sub: Option<String>) -> El {
-    panel()
-        .gap(4.0)
-        .grow()
-        .min_width(0.0)
-        .child(title(s))
-        .when_some(sub, |d, s| d.child(muted(p, s)))
 }
 
 /// Something to show where a list is empty: a heading and a line.
@@ -930,15 +1035,6 @@ pub fn scrolling_page(scroll: &ScrollHandle) -> El {
         })
         .on_action(move |_: &mut Gui, _: &Top, _| top.set_offset(0.0))
         .on_action(move |_: &mut Gui, _: &Bottom, _| bottom.set_offset(bottom.max_offset()))
-}
-
-/// Content of at most `max` logical pixels wide, centred in what is left.
-pub fn centred(max: f32, content: impl Into<El>) -> El {
-    panel()
-        .row()
-        .fill_width()
-        .justify(Justify::Center)
-        .child(panel().grow().max_width(max).min_width(0.0).child(content))
 }
 
 /// An id for a control about `n` (a job, an app): `name-n`.

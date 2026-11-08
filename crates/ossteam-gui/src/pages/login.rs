@@ -1,24 +1,41 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The Login page (`gui.md` §4.1): remembered accounts, password and QR
-//! sign-in, and Steam Guard prompts.
+//! The Login page (`gui.md` §4.1): choosing a remembered account, password
+//! and QR sign-in, and Steam Guard prompts, in a box in the middle of the
+//! window.
 
 use ossteam_ipc::v1::{self, LoginPromptKind};
 use ossteam_ipc::{Client, ClientError};
 use ossteam_types::Secret;
 use ossteam_ui::element::{FocusHandle, ScrollHandle, panel, text};
+use ossteam_ui::keys::KeyBinding;
 use ossteam_ui::scene::Color;
-use ossteam_ui::style::{Align, CursorIcon, Justify, Shadow, Styled};
+use ossteam_ui::style::{Align, CursorIcon, Edges, Justify, Length, Shadow, Styled};
 use ossteam_ui::text_field::TextField;
 use ossteam_ui::window::{Cx, ViewCx};
 
 use crate::gui::Gui;
+use crate::icons::{self, icon};
 use crate::model::Model;
 use crate::store::{Login, LoginOutcome, Store};
 use crate::theme::Palette;
-use crate::widgets::{
-    self, El, button, error_text, muted, qr_code, scrolling_page, section, switch, text_field,
-    title,
-};
+use crate::widgets::{self, El, button, error_text, muted, qr_code, scrolling_page, text_field};
+
+/// The box the page is drawn in, and an account's tile (`gui.md` §1.1).
+const BOX: (f32, f32) = (700.0, 440.0);
+const TILE: f32 = 96.0;
+const TILES_CONTEXT: &str = "AccountTiles";
+
+#[derive(Clone, Debug)]
+struct TileLeft;
+#[derive(Clone, Debug)]
+struct TileRight;
+
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("left", TileLeft, Some(TILES_CONTEXT)),
+        KeyBinding::new("right", TileRight, Some(TILES_CONTEXT)),
+    ]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -28,6 +45,9 @@ enum Tab {
 
 pub struct LoginPage {
     scroll: ScrollHandle,
+    /// The sign-in form instead of the accounts: after the plus, and
+    /// for Add account.
+    pub adding: bool,
     tab: Tab,
     username: TextField,
     password: TextField,
@@ -51,6 +71,7 @@ impl Default for LoginPage {
         code.set_secret(true);
         Self {
             scroll: ScrollHandle::new(),
+            adding: false,
             tab: Tab::Password,
             username: TextField::new("Account name", widgets::TEXT),
             password,
@@ -86,12 +107,57 @@ fn code_focus() -> FocusHandle {
 const SIGN_IN: &str = "sign-in";
 const SIGN_IN_QR: &str = "sign-in-qr";
 
-/// The field the cursor goes to: the first one still empty.
+/// Where focus goes as the page appears: the first account while they
+/// are shown, otherwise the first field still empty.
 pub fn first_field(g: &Gui) -> FocusHandle {
+    if let Some(first) = g.model().and_then(|m| tile_ids(g, m).into_iter().next()) {
+        return FocusHandle::named(first.as_str());
+    }
     if g.login.username.text().is_empty() {
         username_focus()
     } else {
         password_focus()
+    }
+}
+
+/// Whether the page shows the accounts to choose from.
+fn choosing(g: &Gui, m: &Model) -> bool {
+    !g.login.adding && !m.store.login.running && !m.store.accounts.accounts.is_empty()
+}
+
+/// The ids of the account tiles in order, the plus last; none while the
+/// accounts are not shown.
+fn tile_ids(g: &Gui, m: &Model) -> Vec<String> {
+    if !choosing(g, m) {
+        return Vec::new();
+    }
+    let mut ids: Vec<String> = m
+        .store
+        .accounts
+        .accounts
+        .iter()
+        .map(|a| widgets::id("account", a.steam_id))
+        .collect();
+    ids.push(ADD_TILE.to_owned());
+    ids
+}
+
+const ADD_TILE: &str = "add-account";
+
+/// Left and Right between the tiles.
+fn move_tile(g: &mut Gui, cx: &mut Cx<Gui>, step: isize) {
+    let Some(m) = g.model() else {
+        return;
+    };
+    let ids = tile_ids(g, m);
+    let focused = cx.focused();
+    let at = ids
+        .iter()
+        .position(|id| Some(FocusHandle::named(id.as_str())) == focused)
+        .unwrap_or(0);
+    let to = (at as isize + step).clamp(0, ids.len() as isize - 1) as usize;
+    if let Some(id) = ids.get(to) {
+        cx.focus_from_keyboard(FocusHandle::named(id.as_str()));
     }
 }
 
@@ -130,6 +196,11 @@ pub fn before_view(g: &mut Gui, cx: &mut Cx<Gui>) {
         } else {
             cx.focus(target);
         }
+    }
+    // A sign-in that worked ends Add account: the next time the page
+    // shows, it starts with the accounts again.
+    if g.login.running && !running && g.model().is_some_and(|m| logged_on(&m.store).is_some()) {
+        g.login.adding = false;
     }
     g.login.code_shown = shown;
     g.login.running = running;
@@ -252,172 +323,256 @@ fn switch_to(g: &mut Gui, steam_id: u64) {
     );
 }
 
-fn accounts(g: &Gui, m: &Model, p: Palette) -> Option<El> {
-    let accounts = &m.store.accounts.accounts;
-    if accounts.is_empty() {
-        return None;
+/// A tile of the accounts: a square, its content, and a name under it.
+fn tile(
+    p: Palette,
+    id: &str,
+    square: El,
+    name: Option<(String, Option<String>)>,
+    busy: bool,
+) -> El {
+    let hover = p.accent;
+    let mut t = panel()
+        .id(id)
+        .focus(FocusHandle::named(id))
+        .tab_stop(!busy)
+        .align(Align::Center)
+        .gap(8.0)
+        .width(TILE + 24.0)
+        .child(
+            panel()
+                .size(TILE, TILE)
+                .center()
+                .radius(widgets::RADIUS)
+                .border(2.0, p.border)
+                .background(p.surface)
+                .clip()
+                .child(square),
+        )
+        .when_some(name, |d, (name, account)| {
+            d.child(
+                text(name)
+                    .font_size(widgets::TEXT)
+                    .text_color(p.text)
+                    .nowrap()
+                    .clip(),
+            )
+            .when_some(account, |d, a| {
+                d.child(
+                    text(a)
+                        .font_size(widgets::SMALL)
+                        .text_color(p.muted)
+                        .nowrap()
+                        .clip(),
+                )
+            })
+        })
+        .when(busy, |d| d.opacity(0.45));
+    if !busy {
+        // The square lights up under the pointer and with focus.
+        t = t
+            .cursor(CursorIcon::Pointer)
+            .hover_style(move |s| s.text_color(hover))
+            .focus_style(move |s| {
+                s.text_color(hover)
+                    .background(p.focus_ring.with_alpha(0.15))
+            })
+            .radius(widgets::RADIUS)
+            .pad_xy(0.0, 6.0);
     }
+    t
+}
+
+/// The accounts to choose from, and the plus (§4.1).
+fn accounts(g: &Gui, m: &Model, p: Palette) -> El {
     let busy = g.login.busy;
-    let mut list = panel().gap(6.0);
-    for a in accounts {
+    let mut tiles = panel()
+        .row()
+        .wrap()
+        .justify(Justify::Center)
+        .align(Align::Start)
+        .gap(20.0)
+        .key_context(TILES_CONTEXT)
+        .on_action(|g: &mut Gui, _: &TileLeft, cx: &mut Cx<Gui>| move_tile(g, cx, -1))
+        .on_action(|g: &mut Gui, _: &TileRight, cx: &mut Cx<Gui>| move_tile(g, cx, 1));
+    for a in &m.store.accounts.accounts {
         let id = a.steam_id;
         let key = widgets::id("account", id);
         let shown = if a.persona_name.is_empty() {
-            &a.account_name
+            a.account_name.clone()
         } else {
-            &a.persona_name
+            a.persona_name.clone()
         };
-        let hover = p.hover;
-        let mut row = panel()
-            .id(key.as_str())
-            .focus(FocusHandle::named(key.as_str()))
-            .tab_stop(!busy)
-            .row()
-            .align(Align::Center)
-            .gap(12.0)
-            .pad(10.0)
-            .radius(widgets::CARD_RADIUS)
-            .border(2.0, p.border)
-            .background(p.surface_raised)
-            .focus_style(move |s| s.border_color(p.focus_ring))
-            .when(busy, |d| d.opacity(0.45))
-            .child(widgets::avatar(shown, id, 36.0))
-            .child(
-                panel()
-                    .grow()
-                    .min_width(0.0)
-                    .gap(2.0)
-                    .child(
-                        text(shown.clone())
-                            .font_size(widgets::TEXT)
-                            .font_weight(widgets::SEMIBOLD),
-                    )
-                    .child(
-                        text(a.account_name.clone())
-                            .font_size(widgets::SMALL)
-                            .text_color(p.muted),
-                    ),
-            )
-            .child(
-                text("Sign in")
-                    .font_size(widgets::SMALL)
-                    .text_color(p.accent),
-            );
-        if !busy {
-            row = row
-                .cursor(CursorIcon::Pointer)
-                .hover_style(move |s| s.background(hover))
-                .on_click(move |g, _| switch_to(g, id));
-        }
-        list = list.child(row);
+        let account = (shown != a.account_name).then(|| a.account_name.clone());
+        let t = tile(
+            p,
+            &key,
+            widgets::avatar(&shown, id, TILE - 4.0),
+            Some((shown.clone(), account)),
+            busy,
+        );
+        tiles = tiles.child(if busy {
+            t
+        } else {
+            t.on_click(move |g, _| switch_to(g, id))
+        });
     }
-    Some(section(p, "Remembered accounts", list))
+    let plus = tile(
+        p,
+        ADD_TILE,
+        icon(icons::PLUS, 48.0, p.text),
+        Some(("Add an account".to_owned(), None)),
+        busy,
+    )
+    .tooltip("Sign in with another account");
+    tiles = tiles.child(if busy {
+        plus
+    } else {
+        plus.on_click(|g: &mut Gui, cx: &mut Cx<Gui>| {
+            g.login.adding = true;
+            g.login.error = None;
+            cx.focus(first_field(g));
+        })
+    });
+    panel()
+        .gap(28.0)
+        .align(Align::Center)
+        .child(
+            text("Choose an account")
+                .font_size(28.0)
+                .font_weight(widgets::BOLD),
+        )
+        .child(tiles)
 }
 
-/// One half of the Password and QR code switch.
-fn segment(p: Palette, id: &str, label: &str, on: bool, tab: Tab) -> El {
-    let hover = p.text;
+/// A label over a field in the sign-in form, in small capitals; the
+/// first in the accent colour (`gui.md` §1.1).
+fn form_label(p: Palette, s: &str, accent: bool) -> El {
+    text(s.to_uppercase())
+        .font_size(widgets::SMALL)
+        .font_weight(if accent { widgets::SEMIBOLD } else { 500 })
+        .text_color(if accent { p.accent } else { p.muted })
+}
+
+/// A box with a tick in it and a label after it.
+fn checkbox(
+    p: Palette,
+    id: &str,
+    label: &str,
+    on: bool,
+    f: impl Fn(&mut Gui, &mut Cx<Gui>) + 'static,
+) -> El {
     panel()
         .id(id)
         .focus(FocusHandle::named(id))
         .tab_stop(true)
-        .grow()
-        .height(30.0)
-        .center()
+        .row()
+        .align(Align::Center)
+        .align_self(Align::Start)
+        .gap(8.0)
+        .pad(2.0)
         .radius(widgets::RADIUS)
         .border(2.0, Color::TRANSPARENT)
-        .font_size(widgets::TEXT)
-        .font_weight(500)
-        .text_color(if on { p.text } else { p.muted })
-        .when(on, |d| {
-            d.background(p.surface).shadow(Shadow {
-                color: Color::rgb(0).with_alpha(0.15),
-                offset_x: 0.0,
-                offset_y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-            })
-        })
-        .cursor(CursorIcon::Pointer)
-        .hover_style(move |s| s.text_color(hover))
         .focus_style(move |s| s.border_color(p.focus_ring))
-        .on_click(move |g: &mut Gui, _| g.login.tab = tab)
-        .child(text(label))
+        .cursor(CursorIcon::Pointer)
+        .on_click(f)
+        .child(
+            panel()
+                .size(20.0, 20.0)
+                .center()
+                .radius(2.0)
+                .background(p.field)
+                .when(on, |d| d.child(icon(icons::CHECK, 14.0, p.text))),
+        )
+        .child(text(label).font_size(13.0).text_color(p.muted))
 }
 
+/// The sign-in form: the account name and password at the left, the QR
+/// code at the right (§4.1).
 fn form(g: &Gui, p: Palette, cx: &ViewCx) -> El {
     let page = &g.login;
-    let tabs = panel()
-        .row()
-        .gap(4.0)
-        .pad(3.0)
-        .radius(8.0)
-        .background(p.surface_raised)
-        .child(segment(
+    let left = panel()
+        .grow()
+        .min_width(0.0)
+        .gap(8.0)
+        .child(form_label(p, "Sign in with an account name", true))
+        .child(
+            text_field(p, cx, username_focus(), |g: &mut Gui| &mut g.login.username)
+                .fill_width()
+                .height(42.0)
+                .on_submit(|g, _| sign_in(g)),
+        )
+        .child(panel().height(8.0))
+        .child(form_label(p, "Password", false))
+        .child(
+            text_field(p, cx, password_focus(), |g: &mut Gui| &mut g.login.password)
+                .fill_width()
+                .height(42.0)
+                .on_submit(|g, _| sign_in(g)),
+        )
+        .child(panel().height(4.0))
+        .child(checkbox(
             p,
-            "tab-password",
-            "Password",
-            page.tab == Tab::Password,
-            Tab::Password,
+            "remember",
+            "Remember me",
+            page.remember,
+            |g, _| g.login.remember = !g.login.remember,
         ))
-        .child(segment(
-            p,
-            "tab-qr",
-            "QR code",
-            page.tab == Tab::Qr,
-            Tab::Qr,
-        ));
-    let remember = switch(p, "remember", "Remember me", page.remember)
-        .on_toggle(|g, _| g.login.remember = !g.login.remember);
-    let body = match page.tab {
-        Tab::Password => panel()
-            .gap(14.0)
-            .child(widgets::labelled(
-                p,
-                "Account name",
-                text_field(p, cx, username_focus(), |g: &mut Gui| &mut g.login.username)
-                    .fill_width()
-                    .on_submit(|g, _| sign_in(g)),
-            ))
-            .child(widgets::labelled(
-                p,
-                "Password",
-                text_field(p, cx, password_focus(), |g: &mut Gui| &mut g.login.password)
-                    .fill_width()
-                    .on_submit(|g, _| sign_in(g)),
-            ))
-            .child(remember)
-            .child(
-                button(
-                    p,
-                    SIGN_IN,
-                    if page.busy {
-                        "Signing in…"
-                    } else {
-                        "Sign in"
-                    },
-                )
-                .large()
-                .block()
-                .disabled(page.busy)
-                .on_click(|g, _| sign_in(g)),
-            ),
-        Tab::Qr => panel()
-            .gap(14.0)
-            .child(muted(
-                p,
-                "Sign in by scanning a code with the Steam mobile app.",
-            ))
-            .child(remember)
-            .child(
-                button(p, SIGN_IN_QR, "Show QR code")
+        .child(panel().height(8.0))
+        .child(
+            panel().row().justify(Justify::Center).child(
+                panel().width(270.0).child(
+                    button(
+                        p,
+                        SIGN_IN,
+                        if page.busy {
+                            "Signing in…"
+                        } else {
+                            "Sign in"
+                        },
+                    )
                     .large()
                     .block()
                     .disabled(page.busy)
-                    .on_click(|g, _| sign_in_with_qr(g)),
+                    .on_click(|g, _| {
+                        g.login.tab = Tab::Password;
+                        sign_in(g);
+                    }),
+                ),
             ),
-    };
-    panel().gap(18.0).child(tabs).child(body)
+        );
+    let right = panel()
+        .width(200.0)
+        .no_shrink()
+        .gap(10.0)
+        .child(form_label(p, "Or use a QR code", true))
+        .child(
+            panel()
+                .size(200.0, 200.0)
+                .center()
+                .radius(6.0)
+                .background(p.field)
+                .child(
+                    button(p, SIGN_IN_QR, "Show QR code")
+                        .middle()
+                        .disabled(page.busy)
+                        .on_click(|g, _| {
+                            g.login.tab = Tab::Qr;
+                            sign_in_with_qr(g);
+                        }),
+                ),
+        )
+        .child(
+            text("Scan it with the Steam mobile app.")
+                .font_size(widgets::SMALL)
+                .text_color(p.muted),
+        );
+    panel()
+        .row()
+        .align(Align::Start)
+        .gap(40.0)
+        .child(left)
+        .child(right)
 }
 
 /// What a running login asks for (§4.1, Steam Guard).
@@ -505,34 +660,67 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     };
     let reason = (!store.status.session_reason.is_empty() && store.account().is_some())
         .then(|| store.status.session_reason.clone());
+    let choose = choosing(g, m);
     let main = if store.login.running {
         prompts(g, m, p, cx)
+    } else if choose {
+        accounts(g, m, p)
     } else {
         form(g, p, cx)
     };
-    let card = widgets::card(p)
-        .width(440.0)
-        .pad(32.0)
-        .gap(22.0)
-        .radius(14.0)
+    // Back to the accounts, from the form, when there are any.
+    let back =
+        (!choose && !store.login.running && !store.accounts.accounts.is_empty()).then(|| {
+            let hover = p.accent;
+            panel()
+                .id("login-back")
+                .focus(FocusHandle::named("login-back"))
+                .tab_stop(true)
+                .size(28.0, 28.0)
+                .center()
+                .radius(widgets::RADIUS)
+                .border(2.0, Color::TRANSPARENT)
+                .cursor(CursorIcon::Pointer)
+                .hover_style(move |s| s.background(hover.with_alpha(0.2)))
+                .focus_style(move |s| s.border_color(p.focus_ring))
+                .tooltip("Back to the accounts")
+                .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| {
+                    g.login.adding = false;
+                    g.login.error = None;
+                    cx.focus(first_field(g));
+                })
+                .child(icon(icons::BACK, 20.0, p.text))
+        });
+    let top = panel()
+        .row()
+        .align(Align::Center)
+        .gap(12.0)
+        .when_some(back, |d, b| d.child(b))
+        .child(crate::gui::brand(p, 18.0));
+    let dialog = panel()
+        .width(BOX.0)
+        .min_height(BOX.1)
+        .max_width(Length::Fraction(1.0))
+        .gap(24.0)
+        .padding(Edges {
+            top: 28.0,
+            left: 40.0,
+            right: 40.0,
+            bottom: 36.0,
+        })
+        .radius(widgets::RADIUS)
+        .background(p.dialog)
         .shadow(Shadow {
-            color: Color::rgb(0).with_alpha(if p.dark { 0.4 } else { 0.08 }),
+            color: Color::rgb(0).with_alpha(if p.dark { 0.5 } else { 0.12 }),
             offset_x: 0.0,
             offset_y: 12.0,
-            blur: 28.0,
+            blur: 32.0,
             spread: 0.0,
         })
-        .child(crate::gui::brand(p, 18.0))
-        .child(
-            panel()
-                .gap(6.0)
-                .child(title("Sign in to Steam"))
-                .child(muted(p, "ossteam signs in to Steam on this computer.")),
-        )
+        .child(top)
         .when_some(reason, |d, r| {
             d.child(widgets::callout(p, r, widgets::Tone::Warning))
         })
-        .when_some(accounts(g, m, p), |d, a| d.child(a))
         .when_some(ended, |d, e| d.child(error_text(p, e)))
         .when_some(g.login.error.clone(), |d, e| d.child(error_text(p, e)))
         .child(main);
@@ -540,11 +728,12 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
         .id("login-page")
         .focus(page_focus())
         .fill()
+        .background(p.background)
         .child(
             panel()
                 .row()
                 .justify(Justify::Center)
-                .pad_xy(24.0, 48.0)
-                .child(card),
+                .pad_xy(24.0, 64.0)
+                .child(dialog),
         )
 }

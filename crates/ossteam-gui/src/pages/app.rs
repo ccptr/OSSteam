@@ -19,14 +19,15 @@ use crate::args;
 use crate::daemon::CallError;
 use crate::format;
 use crate::gui::Gui;
+use crate::icons;
 use crate::model::{Asset, Model};
 use crate::pages::downloads::job_row;
 use crate::store::Read;
 use crate::theme::Palette;
 use crate::thumbnails::{Fit, Thumbnail};
 use crate::widgets::{
-    self, El, SMALL, button, choice, error_text, muted, row, scrolling_page, section, switch,
-    text_field,
+    self, El, SMALL, button, choice, error_text, icon_button, muted, row, scrolling_page, section,
+    switch, text_field,
 };
 
 const CONTEXT: &str = "AppPage";
@@ -405,9 +406,10 @@ fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, c
             .font_size(widgets::DISPLAY)
             .font_weight(widgets::BOLD)
     };
-    let back = button(p, "back", "‹ All apps")
+    let back = button(p, "back", "All apps")
         .secondary()
         .small()
+        .icon(icons::BACK)
         .tooltip("Back to the library (Escape)")
         .on_click(|g, cx| g.back_to_library(cx));
     let corner = |e: El, left: f32, top: Option<f32>, bottom: Option<f32>| {
@@ -448,10 +450,10 @@ fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, c
             banner(HERO_HEIGHT)
                 .when_some(hero, |d, hero| d.child(image(hero).fill()))
                 .child(
-                    widgets::fade(p.background, 1.0)
+                    widgets::fade(p.band, 0.9)
                         .absolute()
                         .fill_width()
-                        .height(HERO_HEIGHT * 0.6)
+                        .height(HERO_HEIGHT * 0.45)
                         .inset(Edges {
                             left: Length::Px(0.0),
                             bottom: Length::Px(0.0),
@@ -486,9 +488,9 @@ fn header(g: &Gui, m: &Model, id: u32, name: &str, has_info: bool, p: Palette, c
                         panel()
                             .size(HEADER_SIZE.0, HEADER_SIZE.1)
                             .no_shrink()
-                            .radius(widgets::CARD_RADIUS)
+                            .radius(widgets::RADIUS)
                             .clip()
-                            .child(image(header).fill().radius(widgets::CARD_RADIUS)),
+                            .child(image(header).fill().radius(widgets::RADIUS)),
                     )
                 })
                 .child(title().grow().min_width(0.0));
@@ -520,16 +522,17 @@ fn state_words(p: Palette, heading: impl Into<String>, detail: Option<String>) -
         })
 }
 
-/// The state and main action (§4.3), with the facts of the install and
-/// Verify and Uninstall beside them, and below them what the action asks
-/// for: a chooser, a confirmation, an error.
+/// The state and main action (§4.3) in the bar under the header, with the
+/// facts of the install and Verify and Uninstall beside them; and what
+/// the action asks for in a card under the bar: a job's progress, a
+/// chooser, a confirmation, an error.
 fn main(
     m: &Model,
     app: &AppPage,
     info: Option<&v1::GetAppResponse>,
     p: Palette,
     _cx: &ViewCx,
-) -> El {
+) -> (El, Option<El>) {
     let store = &m.store;
     let id = app.app_id;
     let running = store.running.contains_key(&id);
@@ -539,26 +542,38 @@ fn main(
 
     // Play, Play anyway and Stop share an id, and so a focus handle: the
     // one that replaces another keeps the focus.
-    let mut bar = panel().row().wrap().align(Align::Center).gap(20.0);
+    let mut bar = panel().row().wrap().align(Align::Center).gap(24.0);
     let mut below: Option<El> = None;
     if running {
         bar = bar
             .child(
-                button(p, "play-stop", "Stop")
-                    .danger()
+                button(p, "play-stop", "STOP")
                     .large()
+                    .icon(icons::STOP)
                     .disabled(busy)
                     .on_click(|g, _| stop(g)),
             )
             .child(state_words(p, "Running", None));
     } else if let Some(job) = job {
+        let kind = format::kind(job.kind());
+        let mut heading = kind.chars();
+        let heading = heading
+            .next()
+            .map(|c| c.to_uppercase().chain(heading).collect::<String>())
+            .unwrap_or_default();
+        bar = bar.child(state_words(
+            p,
+            heading,
+            Some(format::state(job.state()).to_owned()),
+        ));
         below = Some(job_row(m, job, None, p));
     } else if let Some(i) = installed {
         if i.update_available {
             bar = bar
                 .child(
-                    button(p, "update", "Update")
+                    button(p, "update", "UPDATE")
                         .large()
+                        .icon(icons::DOWNLOAD)
                         .disabled(busy)
                         .on_click(|g, _| update(g)),
                 )
@@ -579,13 +594,14 @@ fn main(
                     Some("Steam has a newer build of this branch.".to_owned()),
                 ));
         } else {
-            let label = if busy { "Launching…" } else { "Play" };
+            let label = if busy { "LAUNCHING…" } else { "PLAY" };
             let step = busy.then(|| store.launch_steps.get(&id).cloned()).flatten();
             bar = bar
                 .child(
                     button(p, "play-stop", label)
                         .success()
                         .large()
+                        .icon(icons::PLAY)
                         .disabled(busy)
                         .on_click(play),
                 )
@@ -598,8 +614,9 @@ fn main(
     } else if info.is_some() {
         bar = bar
             .child(
-                button(p, "install", "Install")
+                button(p, "install", "INSTALL")
                     .large()
+                    .icon(icons::DOWNLOAD)
                     .disabled(busy)
                     .on_click(|g, cx| open_chooser(g, Chooser::Install, cx)),
             )
@@ -626,13 +643,27 @@ fn main(
         Chooser::Uninstall => info.map(|i| uninstall_confirm(i, app, p)),
         _ => None,
     };
-    let job_shown = below.is_some();
-    widgets::card(p)
-        .pad(20.0)
-        .when(!job_shown || installed.is_some(), |d| d.child(bar))
-        .when_some(below, |d, b| d.child(b))
-        .when_some(chooser, |d, c| d.child(widgets::divider(p)).child(c))
-        .when_some(app.error.clone(), |d, e| d.child(error_text(p, e)))
+    let bar = panel()
+        .fill_width()
+        .no_shrink()
+        .pad_xy(32.0, 12.0)
+        .background(p.band)
+        .child(bar);
+    let extra = (below.is_some() || chooser.is_some() || app.error.is_some()).then(|| {
+        let mut card = widgets::card(p).pad(20.0);
+        let job_shown = below.is_some();
+        if let Some(b) = below {
+            card = card.child(b);
+        }
+        if let Some(c) = chooser {
+            if job_shown {
+                card = card.child(widgets::divider(p));
+            }
+            card = card.child(c);
+        }
+        card.when_some(app.error.clone(), |d, e| d.child(error_text(p, e)))
+    });
+    (bar, extra)
 }
 
 /// The arguments added to a launch (§4.3).
@@ -992,29 +1023,39 @@ fn compat(c: &v1::Compat, app: &AppPage, p: Palette) -> El {
         .when_some(app.compat_error.clone(), |d, e| d.child(error_text(p, e)))
 }
 
-/// Verify and Uninstall…, for an installed app.
+/// Verify and Uninstall…, for an installed app: square buttons at the
+/// right of the bar, their names in tooltips.
 fn manage_buttons(app: &AppPage, p: Palette) -> El {
     let busy = app.busy;
     panel()
         .row()
         .gap(8.0)
-        .child(
-            button(p, "verify", "Verify")
-                .secondary()
-                .disabled(busy)
-                .tooltip("Check the installed files and repair any that differ")
-                .on_click(|g, _| verify(g)),
-        )
-        .child(
-            button(p, "uninstall", "Uninstall…")
-                .danger()
-                .disabled(busy)
-                .on_click(|g, cx| {
-                    if g.app.as_ref().is_some_and(|a| a.open != Chooser::Uninstall) {
-                        open_chooser(g, Chooser::Uninstall, cx);
-                    }
-                }),
-        )
+        .when(busy, |d| d.opacity(0.45))
+        .child(icon_button(
+            p,
+            "verify",
+            icons::SHIELD_CHECK,
+            "Verify: check the installed files and repair any that differ",
+            |g, _| {
+                if !g.app.as_ref().is_some_and(|a| a.busy) {
+                    verify(g);
+                }
+            },
+        ))
+        .child(icon_button(
+            p,
+            "uninstall",
+            icons::TRASH,
+            "Uninstall…",
+            |g, cx| {
+                if g.app
+                    .as_ref()
+                    .is_some_and(|a| !a.busy && a.open != Chooser::Uninstall)
+                {
+                    open_chooser(g, Chooser::Uninstall, cx);
+                }
+            },
+        ))
 }
 
 fn uninstall_confirm(info: &v1::GetAppResponse, app: &AppPage, p: Palette) -> El {
@@ -1172,10 +1213,11 @@ pub fn view(g: &Gui, m: &Model, app: &AppPage, p: Palette, cx: &ViewCx) -> El {
     if let Some(r) = last_run(m, id, p) {
         wide = wide.child(r);
     }
+    let (bar, extra) = main(m, app, info, p, cx);
     let body = panel()
         .gap(20.0)
         .padding(Edges {
-            top: 4.0,
+            top: 20.0,
             left: 32.0,
             right: 32.0,
             bottom: 32.0,
@@ -1183,7 +1225,7 @@ pub fn view(g: &Gui, m: &Model, app: &AppPage, p: Palette, cx: &ViewCx) -> El {
         .when_some(load_error, |d, e| {
             d.child(widgets::callout(p, e, widgets::Tone::Error).reveal_when_shown())
         })
-        .child(main(m, app, info, p, cx))
+        .when_some(extra, |d, e| d.child(e))
         .child(
             panel()
                 .row()
@@ -1203,6 +1245,7 @@ pub fn view(g: &Gui, m: &Model, app: &AppPage, p: Palette, cx: &ViewCx) -> El {
                 .id("app-page")
                 .focus(page_focus())
                 .child(header(g, m, id, &name, has_info, p, cx))
+                .child(bar)
                 .child(body),
         )
 }

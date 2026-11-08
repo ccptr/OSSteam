@@ -11,11 +11,12 @@ use ossteam_ui::app::Sender;
 use ossteam_ui::element::{Element, FocusHandle, overlay, panel, text};
 use ossteam_ui::keys::KeyBinding;
 use ossteam_ui::scene::Color;
-use ossteam_ui::style::{Align, Edges, Shadow, Styled};
+use ossteam_ui::style::{Align, Edges, Justify, Shadow, Styled};
 use ossteam_ui::window::{App, Cx, Timer, ViewCx};
 
 use crate::daemon::{self, CallError, Update};
 use crate::format;
+use crate::icons::{self, icon};
 use crate::model::{Model, Reply};
 use crate::pages::app::AppPage;
 use crate::pages::downloads::DownloadsPage;
@@ -30,6 +31,11 @@ use crate::widgets::{
     self, El, LABEL, SEMIBOLD, SMALL, Tone, avatar, button, callout, divider, dot, nav_tab,
     page_keys, progress_bar_of,
 };
+
+/// The top bar's two rows and the status bar (`gui.md` §1.1).
+const TOP_ROW: f32 = 32.0;
+const NAV_ROW: f32 = 46.0;
+const STATUS_BAR: f32 = 44.0;
 
 /// What the GUI's other threads send its main thread. The number is the
 /// connection's: what an earlier connection sends is dropped.
@@ -89,6 +95,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     b.extend(page_keys::bindings());
     b.extend(library::bindings());
     b.extend(app::bindings());
+    b.extend(pages::login::bindings());
     b
 }
 
@@ -535,7 +542,12 @@ pub fn brand(p: Palette, size: f32) -> El {
                         .border(mark * 0.1, p.on_accent),
                 ),
         )
-        .child(text("ossteam").font_size(size).font_weight(widgets::BOLD))
+        .child(
+            text("ossteam")
+                .font_size(size)
+                .font_weight(widgets::SEMIBOLD)
+                .text_color(p.muted),
+        )
 }
 
 /// The colour of the dot beside a persona state.
@@ -560,8 +572,8 @@ fn display_name(a: &v1::Account) -> &str {
 }
 
 impl Gui {
-    /// The top bar (§1): the pages, with the number of unfinished jobs on
-    /// Downloads, and the account menu.
+    /// The top bar (§1): ossteam's mark and the account button, then the
+    /// pages, with the number of unfinished jobs on Downloads.
     fn header(&self, m: &Model, p: Palette) -> El {
         let store = &m.store;
         let unfinished = queue::queue(store.jobs.values()).len();
@@ -584,25 +596,20 @@ impl Gui {
                         .child(account_menu(m, p)),
                 ))
             });
-        panel()
+        let top = panel()
             .row()
             .align(Align::Center)
-            .height(52.0)
-            .no_shrink()
-            .gap(2.0)
-            .pad_xy(16.0, 0.0)
-            .border_sides(
-                Edges {
-                    bottom: 1.0,
-                    ..Edges::default()
-                },
-                p.border,
-            )
-            .background(p.chrome)
-            .child(brand(p, 16.0).margin(Edges {
-                right: 24.0,
-                ..Edges::default()
-            }))
+            .height(TOP_ROW)
+            .pad_xy(14.0, 0.0)
+            .child(brand(p, 13.0))
+            .child(panel().grow())
+            .child(account);
+        let pages = panel()
+            .row()
+            .align(Align::Stretch)
+            .height(NAV_ROW)
+            .pad_xy(8.0, 0.0)
+            .gap(4.0)
             .child(tab("page-library", "Library", Page::Library, None))
             .child(tab(
                 "page-downloads",
@@ -610,20 +617,31 @@ impl Gui {
                 Page::Downloads,
                 (unfinished > 0).then_some(unfinished),
             ))
-            .child(tab("page-settings", "Settings", Page::Settings, None))
-            .child(panel().grow())
-            .child(account)
+            .child(tab("page-settings", "Settings", Page::Settings, None));
+        panel()
+            .no_shrink()
+            .background(p.chrome)
+            .border_sides(
+                Edges {
+                    bottom: 1.0,
+                    ..Edges::default()
+                },
+                if p.dark { p.sidebar } else { p.border },
+            )
+            .child(top)
+            .child(pages)
     }
 }
 
-/// The account button: the avatar, the persona name and its state.
+/// The account button: the avatar, the persona name in the accent colour,
+/// a dot for its state and a chevron (§1).
 fn account_button(g: &Gui, m: &Model, p: Palette) -> El {
     let store = &m.store;
     let logged_on = store.status.logged_on;
     let state = store.status.persona_state();
     let (pic, name, words, colour) = match store.account() {
         Some(a) => (
-            avatar(display_name(a), a.steam_id, 28.0),
+            avatar(display_name(a), a.steam_id, 20.0),
             display_name(a).to_owned(),
             if logged_on {
                 format::persona_state(state)
@@ -633,7 +651,7 @@ fn account_button(g: &Gui, m: &Model, p: Palette) -> El {
             persona_colour(p, state, logged_on),
         ),
         None => (
-            avatar("?", 0, 28.0),
+            avatar("?", 0, 20.0),
             "Not signed in".to_owned(),
             "Sign in to see your library",
             p.faint,
@@ -646,14 +664,20 @@ fn account_button(g: &Gui, m: &Model, p: Palette) -> El {
         .tab_stop(true)
         .row()
         .align(Align::Center)
-        .gap(10.0)
-        .pad_xy(8.0, 4.0)
-        .radius(8.0)
+        .gap(7.0)
+        .height(26.0)
+        .padding(Edges {
+            left: 3.0,
+            right: 8.0,
+            ..Edges::default()
+        })
+        .radius(widgets::RADIUS)
         .border(2.0, Color::TRANSPARENT)
-        .when(g.menu_open, |d| d.background(p.hover))
+        .background(if g.menu_open { p.hover } else { p.surface })
         .hover_style(move |s| s.background(hover))
         .focus_style(move |s| s.border_color(p.focus_ring))
         .cursor(ossteam_ui::style::CursorIcon::Pointer)
+        .tooltip(words)
         .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| {
             g.menu_open = !g.menu_open;
             if g.menu_open {
@@ -661,19 +685,9 @@ fn account_button(g: &Gui, m: &Model, p: Palette) -> El {
             }
         })
         .child(pic)
-        .child(
-            panel()
-                .gap(1.0)
-                .child(text(name).font_size(13.0).font_weight(SEMIBOLD).nowrap())
-                .child(
-                    panel()
-                        .row()
-                        .align(Align::Center)
-                        .gap(5.0)
-                        .child(dot(colour, 7.0))
-                        .child(text(words).font_size(SMALL).text_color(p.muted).nowrap()),
-                ),
-        )
+        .child(text(name).font_size(13.0).text_color(p.accent).nowrap())
+        .child(dot(colour, 7.0))
+        .child(icon(icons::CHEVRON_DOWN, 12.0, p.muted))
 }
 
 /// The account menu (§4.6). It comes right after the account button in
@@ -694,7 +708,7 @@ fn account_menu(m: &Model, p: Palette) -> El {
         .gap(2.0)
         .radius(widgets::CARD_RADIUS)
         .border(1.0, p.border)
-        .background(p.surface)
+        .background(if p.dark { p.surface_raised } else { p.surface })
         .shadow(Shadow {
             color: Color::rgb(0).with_alpha(if p.dark { 0.5 } else { 0.18 }),
             offset_x: 0.0,
@@ -788,6 +802,7 @@ fn account_menu(m: &Model, p: Palette) -> El {
                     m.store.login_stopped(None);
                 }
                 g.login = LoginPage::default();
+                g.login.adding = true;
                 g.menu_open = false;
                 g.adding_account = true;
                 g.show(Page::Library, cx);
@@ -809,8 +824,8 @@ fn account_menu(m: &Model, p: Palette) -> El {
     menu
 }
 
-/// The status bar (§4.7): the connection, the queue's running job with
-/// its progress, and the running games.
+/// The status bar (§4.7): the connection at the left, the queue in the
+/// middle, the running games at the right.
 fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
     let store = &m.store;
     let (connection, colour) = match store.status.connection() {
@@ -825,7 +840,8 @@ fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
         None => "no account".to_owned(),
     };
     let q = queue::queue(store.jobs.values());
-    let jobs: Option<El> = match q.iter().find(|j| j.state() == v1::JobState::Running) {
+    let mut jobs = panel().row().align(Align::Center).gap(10.0);
+    match q.iter().find(|j| j.state() == v1::JobState::Running) {
         Some(j) => {
             let name = store
                 .app_name(j.app_id)
@@ -844,41 +860,50 @@ fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
                 0 => None,
                 n => Some(format!("{n} more")),
             };
-            let on_downloads = g.page == Page::Downloads;
-            let hover = p.hover;
-            Some(
-                panel()
-                    .id("status-job")
-                    .row()
-                    .align(Align::Center)
-                    .gap(10.0)
-                    .pad_xy(8.0, 2.0)
-                    .radius(widgets::RADIUS)
-                    .cursor(ossteam_ui::style::CursorIcon::Pointer)
-                    .when(!on_downloads, |d| {
-                        d.hover_style(move |s| s.background(hover))
-                    })
-                    .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| g.show(Page::Downloads, cx))
-                    .child(
-                        text(format!("{} {name}", format::kind(j.kind())))
-                            .text_color(p.text)
-                            .nowrap(),
-                    )
-                    .child(
-                        panel()
-                            .width(140.0)
-                            .child(progress_bar_of(p, fraction, 4.0, p.accent)),
-                    )
-                    .child(text(pct).nowrap())
-                    .when_some(rate, |d, r| d.child(text(r).nowrap()))
-                    .when_some(more, |d, r| d.child(text(r).nowrap())),
-            )
+            jobs = jobs
+                .child(
+                    text(format!("{} {name}", format::kind(j.kind())))
+                        .text_color(p.text)
+                        .nowrap(),
+                )
+                .child(
+                    panel()
+                        .width(140.0)
+                        .child(progress_bar_of(p, fraction, 4.0, p.accent)),
+                )
+                .child(text(pct).nowrap())
+                .when_some(rate, |d, r| d.child(text(r).nowrap()))
+                .when_some(more, |d, r| d.child(text(r).nowrap()));
         }
         None => {
             let c = queue::counts(&q);
-            (!c.is_empty()).then(|| text(c))
+            jobs = jobs.child(
+                text(if c.is_empty() {
+                    "Downloads".to_owned()
+                } else {
+                    c
+                })
+                .nowrap(),
+            );
         }
-    };
+    }
+    let on_downloads = g.page == Page::Downloads;
+    let hover = p.hover;
+    let jobs = panel()
+        .id("status-job")
+        .row()
+        .align(Align::Center)
+        .gap(8.0)
+        .height(28.0)
+        .pad_xy(8.0, 0.0)
+        .radius(widgets::RADIUS)
+        .cursor(ossteam_ui::style::CursorIcon::Pointer)
+        .when(!on_downloads, |d| {
+            d.hover_style(move |s| s.background(hover))
+        })
+        .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| g.show(Page::Downloads, cx))
+        .child(icon(icons::DOWNLOAD, 16.0, p.muted))
+        .child(jobs);
     let mut games = panel().row().align(Align::Center).gap(12.0);
     for g in store.running.values() {
         let id = g.app_id;
@@ -906,10 +931,12 @@ fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
                 ),
         );
     }
+    // Three parts of equal width, so the queue stays in the middle.
+    let third = || panel().row().align(Align::Center).grow().min_width(0.0);
     panel()
         .row()
         .align(Align::Center)
-        .height(34.0)
+        .height(STATUS_BAR)
         .no_shrink()
         .gap(16.0)
         .pad_xy(16.0, 0.0)
@@ -918,23 +945,26 @@ fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
                 top: 1.0,
                 ..Edges::default()
             },
-            p.border,
+            if p.dark { p.sidebar } else { p.border },
         )
         .background(p.chrome)
         .font_size(SMALL)
         .text_color(p.muted)
         .child(
-            panel()
-                .row()
-                .align(Align::Center)
-                .gap(6.0)
-                .child(dot(colour, 7.0))
-                .child(text(connection).nowrap()),
+            third()
+                .gap(16.0)
+                .child(
+                    panel()
+                        .row()
+                        .align(Align::Center)
+                        .gap(6.0)
+                        .child(dot(colour, 7.0))
+                        .child(text(connection).nowrap()),
+                )
+                .child(text(account).nowrap().clip()),
         )
-        .child(text(account).nowrap())
-        .when_some(jobs, |d, j| d.child(j))
-        .child(panel().grow())
-        .child(games)
+        .child(third().justify(Justify::Center).child(jobs))
+        .child(third().justify(Justify::End).child(games))
 }
 
 /// Notices, newest last, over the bottom right corner (§2.4).
@@ -947,7 +977,7 @@ fn notices(m: &Model, p: Palette) -> Option<El> {
         .absolute()
         .inset(Edges {
             right: 16.0.into(),
-            bottom: 50.0.into(),
+            bottom: (STATUS_BAR + 16.0).into(),
             ..Edges::all(ossteam_ui::style::Length::Auto)
         })
         .width(380.0)
@@ -967,7 +997,7 @@ fn notices(m: &Model, p: Palette) -> Option<El> {
                 .pad(14.0)
                 .radius(widgets::CARD_RADIUS)
                 .border(1.0, p.border)
-                .background(p.surface)
+                .background(if p.dark { p.surface_raised } else { p.surface })
                 .shadow(Shadow {
                     color: Color::rgb(0).with_alpha(if p.dark { 0.45 } else { 0.15 }),
                     offset_x: 0.0,
@@ -1039,9 +1069,8 @@ fn down(p: Palette, reason: Option<&str>) -> El {
             .width(460.0)
             .gap(28.0)
             .pad(32.0)
-            .radius(14.0)
-            .border(1.0, p.border)
-            .background(p.surface)
+            .radius(widgets::CARD_RADIUS)
+            .background(p.dialog)
             .child(brand(p, 20.0))
             .child(body),
     )

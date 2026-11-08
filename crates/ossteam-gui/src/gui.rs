@@ -26,7 +26,10 @@ use crate::pages::{self, app, library};
 use crate::queue;
 use crate::theme::Palette;
 use crate::thumbnails::{Loaded, Thumbnails};
-use crate::widgets::{self, El, SMALL, button, muted, page_keys};
+use crate::widgets::{
+    self, El, LABEL, SEMIBOLD, SMALL, Tone, avatar, button, callout, divider, dot, nav_tab,
+    page_keys, progress_bar_of,
+};
 
 /// What the GUI's other threads send its main thread. The number is the
 /// connection's: what an earlier connection sends is dropped.
@@ -118,7 +121,7 @@ pub struct Gui {
 }
 
 /// The account button, where focus goes when its menu closes.
-fn account_button() -> FocusHandle {
+fn account_button_focus() -> FocusHandle {
     FocusHandle::named("account-menu")
 }
 
@@ -270,7 +273,9 @@ impl Gui {
         })
     }
 
-    pub fn open_app(&mut self, app_id: u32, cx: &mut Cx<Self>) {
+    /// Opens the App page of `app_id` beside the library's sidebar; with
+    /// `focus`, the page takes the focus.
+    pub fn open_app(&mut self, app_id: u32, focus: bool, cx: &mut Cx<Self>) {
         self.close_app();
         let Some(m) = self.model_mut() else {
             return;
@@ -278,12 +283,15 @@ impl Gui {
         m.open_app(app_id);
         self.app = Some(AppPage::new(app_id));
         self.page = Page::Library;
-        cx.focus(app::page_focus());
+        self.library.selected = Some(app_id);
+        if focus {
+            cx.focus(app::page_focus());
+        }
     }
 
     /// Closes the App page, if one is open; the library keeps its scroll
     /// and search.
-    fn close_app(&mut self) {
+    pub fn close_app(&mut self) {
         if let Some(app) = self.app.take()
             && let Some(m) = self.model_mut()
         {
@@ -311,7 +319,7 @@ impl Gui {
 
     fn close_menu(&mut self, cx: &mut Cx<Self>) {
         self.menu_open = false;
-        cx.focus_from_keyboard(account_button());
+        cx.focus_from_keyboard(account_button_focus());
     }
 
     /// Keeps a timer for the model's deadline.
@@ -441,8 +449,8 @@ impl App for Gui {
             .max_width(360.0)
             .pad_xy(8.0, 4.0)
             .radius(6.0)
-            .background(Color::rgb(0x2a2e36))
-            .text_color(Color::rgb(0xe8eaed))
+            .background(Color::rgb(0x23272f))
+            .text_color(Color::rgb(0xe9ebef))
             .font_size(SMALL)
             .child(text(tip))
     }
@@ -455,10 +463,7 @@ impl App for Gui {
             Connection::Up(m) => {
                 let page = match self.page {
                     Page::Library if self.showing_login() => pages::login::view(self, m, p, cx),
-                    Page::Library => match &self.app {
-                        Some(app) => pages::app::view(self, m, app, p, cx),
-                        None => pages::library::view(self, m, p, cx),
-                    },
+                    Page::Library => pages::library::view(self, m, p, cx),
                     Page::Downloads => pages::downloads::view(self, m, p, cx),
                     Page::Settings => pages::settings::view(self, m, p, cx),
                 };
@@ -466,7 +471,7 @@ impl App for Gui {
                     .fill()
                     .child(self.header(m, p))
                     .child(panel().grow().min_height(0.0).child(page))
-                    .child(status_bar(m, p))
+                    .child(status_bar(self, m, p))
                     .when_some(notices(m, p), |d, n| d.child(n))
             }
         };
@@ -482,7 +487,6 @@ impl App for Gui {
                 g.show(Page::Settings, cx)
             })
             .on_action(|g: &mut Self, _: &FocusSearch, cx: &mut Cx<Self>| {
-                g.close_app();
                 g.page = Page::Library;
                 g.menu_open = false;
                 if g.model().is_some() && !g.showing_login() {
@@ -504,51 +508,77 @@ fn play_selected(g: &mut Gui, cx: &mut Cx<Gui>) {
         let Some(id) = g.library.selected else {
             return;
         };
-        g.open_app(id, cx);
+        g.open_app(id, true, cx);
     }
     pages::app::main_action(g, cx);
 }
 
+/// ossteam's mark and name, at the start of the top bar and over the
+/// pages that stand alone.
+pub fn brand(p: Palette, size: f32) -> El {
+    let mark = size * 1.3;
+    panel()
+        .row()
+        .align(Align::Center)
+        .gap(size * 0.5)
+        .no_shrink()
+        .child(
+            panel()
+                .size(mark, mark)
+                .center()
+                .radius(mark * 0.3)
+                .background(p.accent)
+                .child(
+                    panel()
+                        .size(mark * 0.38, mark * 0.38)
+                        .radius(mark * 0.19)
+                        .border(mark * 0.1, p.on_accent),
+                ),
+        )
+        .child(text("ossteam").font_size(size).font_weight(widgets::BOLD))
+}
+
+/// The colour of the dot beside a persona state.
+pub fn persona_colour(p: Palette, state: v1::PersonaState, logged_on: bool) -> Color {
+    if !logged_on {
+        return p.faint;
+    }
+    match state {
+        v1::PersonaState::Online => p.success,
+        v1::PersonaState::Invisible => p.muted,
+        v1::PersonaState::Offline | v1::PersonaState::Unspecified => p.faint,
+    }
+}
+
+/// An account's persona name, or its account name while it has none.
+fn display_name(a: &v1::Account) -> &str {
+    if a.persona_name.is_empty() {
+        &a.account_name
+    } else {
+        &a.persona_name
+    }
+}
+
 impl Gui {
+    /// The top bar (§1): the pages, with the number of unfinished jobs on
+    /// Downloads, and the account menu.
     fn header(&self, m: &Model, p: Palette) -> El {
-        let tab = |id: &str, label: &str, page: Page| {
-            button(p, id, label)
-                .ghost()
-                .selected(self.page == page)
-                .on_click(move |g, cx| g.show(page, cx))
-        };
         let store = &m.store;
-        let account_label = match store.account() {
-            Some(a) => format!(
-                "{} · {}",
-                if a.persona_name.is_empty() {
-                    &a.account_name
-                } else {
-                    &a.persona_name
-                },
-                format::persona_state(store.status.persona_state())
-            ),
-            None => "Not signed in".to_owned(),
+        let unfinished = queue::queue(store.jobs.values()).len();
+        let tab = |id: &'static str, label: &'static str, page: Page, count: Option<usize>| {
+            nav_tab(p, id, label, self.page == page, count, move |g, cx| {
+                g.show(page, cx)
+            })
         };
         let account = panel()
-            .child(
-                button(p, "account-menu", account_label)
-                    .ghost()
-                    .selected(self.menu_open)
-                    .on_click(|g, cx| {
-                        g.menu_open = !g.menu_open;
-                        if g.menu_open {
-                            cx.focus(menu_focus());
-                        }
-                    }),
-            )
+            .child(account_button(self, m, p))
             .when(self.menu_open, |d| {
                 // The gap is inside the overlay: a margin on the overlay
                 // would grow the header.
                 d.child(overlay(
                     panel()
                         .padding(Edges {
-                            top: 4.0,
+                            top: 6.0,
                             ..Edges::default()
                         })
                         .child(account_menu(m, p)),
@@ -557,8 +587,10 @@ impl Gui {
         panel()
             .row()
             .align(Align::Center)
-            .gap(4.0)
-            .pad_xy(16.0, 8.0)
+            .height(52.0)
+            .no_shrink()
+            .gap(2.0)
+            .pad_xy(16.0, 0.0)
             .border_sides(
                 Edges {
                     bottom: 1.0,
@@ -566,17 +598,82 @@ impl Gui {
                 },
                 p.border,
             )
-            .background(p.surface)
-            .child(text("ossteam").font_size(18.0).margin(Edges {
-                right: 16.0,
+            .background(p.chrome)
+            .child(brand(p, 16.0).margin(Edges {
+                right: 24.0,
                 ..Edges::default()
             }))
-            .child(tab("page-library", "Library", Page::Library))
-            .child(tab("page-downloads", "Downloads", Page::Downloads))
-            .child(tab("page-settings", "Settings", Page::Settings))
+            .child(tab("page-library", "Library", Page::Library, None))
+            .child(tab(
+                "page-downloads",
+                "Downloads",
+                Page::Downloads,
+                (unfinished > 0).then_some(unfinished),
+            ))
+            .child(tab("page-settings", "Settings", Page::Settings, None))
             .child(panel().grow())
             .child(account)
     }
+}
+
+/// The account button: the avatar, the persona name and its state.
+fn account_button(g: &Gui, m: &Model, p: Palette) -> El {
+    let store = &m.store;
+    let logged_on = store.status.logged_on;
+    let state = store.status.persona_state();
+    let (pic, name, words, colour) = match store.account() {
+        Some(a) => (
+            avatar(display_name(a), a.steam_id, 28.0),
+            display_name(a).to_owned(),
+            if logged_on {
+                format::persona_state(state)
+            } else {
+                "Not logged on"
+            },
+            persona_colour(p, state, logged_on),
+        ),
+        None => (
+            avatar("?", 0, 28.0),
+            "Not signed in".to_owned(),
+            "Sign in to see your library",
+            p.faint,
+        ),
+    };
+    let hover = p.hover;
+    panel()
+        .id("account-menu")
+        .focus(account_button_focus())
+        .tab_stop(true)
+        .row()
+        .align(Align::Center)
+        .gap(10.0)
+        .pad_xy(8.0, 4.0)
+        .radius(8.0)
+        .border(2.0, Color::TRANSPARENT)
+        .when(g.menu_open, |d| d.background(p.hover))
+        .hover_style(move |s| s.background(hover))
+        .focus_style(move |s| s.border_color(p.focus_ring))
+        .cursor(ossteam_ui::style::CursorIcon::Pointer)
+        .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| {
+            g.menu_open = !g.menu_open;
+            if g.menu_open {
+                cx.focus(menu_focus());
+            }
+        })
+        .child(pic)
+        .child(
+            panel()
+                .gap(1.0)
+                .child(text(name).font_size(13.0).font_weight(SEMIBOLD).nowrap())
+                .child(
+                    panel()
+                        .row()
+                        .align(Align::Center)
+                        .gap(5.0)
+                        .child(dot(colour, 7.0))
+                        .child(text(words).font_size(SMALL).text_color(p.muted).nowrap()),
+                ),
+        )
 }
 
 /// The account menu (§4.6). It comes right after the account button in
@@ -592,42 +689,78 @@ fn account_menu(m: &Model, p: Palette) -> El {
         .on_action(|g: &mut Gui, _: &CloseMenu, cx: &mut Cx<Gui>| g.close_menu(cx))
         .on_focus_out(|g: &mut Gui, _| g.menu_open = false)
         .on_press_outside(|g: &mut Gui, _| g.menu_open = false)
-        .width(260.0)
-        .pad(8.0)
-        .gap(4.0)
-        .radius(6.0)
+        .width(280.0)
+        .pad(6.0)
+        .gap(2.0)
+        .radius(widgets::CARD_RADIUS)
         .border(1.0, p.border)
         .background(p.surface)
         .shadow(Shadow {
-            color: Color::rgb(0).with_alpha(0.25),
+            color: Color::rgb(0).with_alpha(if p.dark { 0.5 } else { 0.18 }),
             offset_x: 0.0,
-            offset_y: 4.0,
-            blur: 8.0,
+            offset_y: 8.0,
+            blur: 16.0,
             spread: 0.0,
         });
     if let Some(a) = store.account() {
-        let state = if store.status.logged_on {
+        let logged_on = store.status.logged_on;
+        let state = if logged_on {
             format::persona_state(store.status.persona_state())
         } else {
             "not logged on"
         };
-        menu = menu.child(
-            panel()
-                .pad_xy(8.0, 4.0)
-                .child(text(a.persona_name.clone()).font_size(widgets::TEXT))
-                .child(
-                    text(format!("{} · {state}", a.account_name))
-                        .font_size(SMALL)
-                        .text_color(p.muted),
-                ),
-        );
+        menu = menu
+            .child(
+                panel()
+                    .row()
+                    .align(Align::Center)
+                    .gap(12.0)
+                    .pad(10.0)
+                    .child(avatar(display_name(a), a.steam_id, 40.0))
+                    .child(
+                        panel()
+                            .gap(2.0)
+                            .min_width(0.0)
+                            .child(
+                                text(display_name(a).to_owned())
+                                    .font_size(widgets::HEADING)
+                                    .font_weight(SEMIBOLD),
+                            )
+                            .child(
+                                panel()
+                                    .row()
+                                    .align(Align::Center)
+                                    .gap(6.0)
+                                    .child(dot(
+                                        persona_colour(p, store.status.persona_state(), logged_on),
+                                        8.0,
+                                    ))
+                                    .child(
+                                        text(format!("{} · {state}", a.account_name))
+                                            .font_size(SMALL)
+                                            .text_color(p.muted),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(divider(p));
     }
-    for a in store
+    let others: Vec<_> = store
         .accounts
         .accounts
         .iter()
         .filter(|a| Some(a.steam_id) != active)
-    {
+        .collect();
+    if !others.is_empty() {
+        menu = menu.child(
+            text("SWITCH TO")
+                .font_size(LABEL)
+                .font_weight(widgets::BOLD)
+                .text_color(p.faint)
+                .pad_xy(10.0, 6.0),
+        );
+    }
+    for a in others {
         let id = a.steam_id;
         let label = if a.persona_name.is_empty() {
             a.account_name.clone()
@@ -676,14 +809,15 @@ fn account_menu(m: &Model, p: Palette) -> El {
     menu
 }
 
-/// The status bar (§4.7).
-fn status_bar(m: &Model, p: Palette) -> El {
+/// The status bar (§4.7): the connection, the queue's running job with
+/// its progress, and the running games.
+fn status_bar(g: &Gui, m: &Model, p: Palette) -> El {
     let store = &m.store;
-    let connection = match store.status.connection() {
-        ConnectionState::Connected => "Connected to Steam",
-        ConnectionState::Connecting => "Connecting to Steam",
-        ConnectionState::Disconnected => "Not connected to Steam",
-        ConnectionState::Unspecified => "Steam connection unknown",
+    let (connection, colour) = match store.status.connection() {
+        ConnectionState::Connected => ("Connected to Steam", p.success),
+        ConnectionState::Connecting => ("Connecting to Steam", p.warning),
+        ConnectionState::Disconnected => ("Not connected to Steam", p.error),
+        ConnectionState::Unspecified => ("Steam connection unknown", p.faint),
     };
     let account = match store.account() {
         Some(a) if store.status.logged_on => format!("{} logged on", a.account_name),
@@ -691,26 +825,61 @@ fn status_bar(m: &Model, p: Palette) -> El {
         None => "no account".to_owned(),
     };
     let q = queue::queue(store.jobs.values());
-    let jobs = match q.iter().find(|j| j.state() == v1::JobState::Running) {
+    let jobs: Option<El> = match q.iter().find(|j| j.state() == v1::JobState::Running) {
         Some(j) => {
             let name = store
                 .app_name(j.app_id)
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("App {}", j.app_id));
-            let pct = j
-                .progress
-                .as_ref()
-                .and_then(format::fraction)
-                .map(|f| format!(" {:.0}%", f * 100.))
+            let fraction = j.progress.as_ref().and_then(format::fraction);
+            let pct = fraction
+                .map(|f| format!("{:.0}%", f * 100.))
                 .unwrap_or_default();
-            match q.len() - 1 {
-                0 => format!("{} {name}{pct}", format::kind(j.kind())),
-                more => format!("{} {name}{pct}, {more} more", format::kind(j.kind())),
-            }
+            let rate = m
+                .rates
+                .get(j.job_id)
+                .and_then(|r| r.per_second())
+                .map(|bps| format!("{}/s", format::size(bps as u64)));
+            let more = match q.len() - 1 {
+                0 => None,
+                n => Some(format!("{n} more")),
+            };
+            let on_downloads = g.page == Page::Downloads;
+            let hover = p.hover;
+            Some(
+                panel()
+                    .id("status-job")
+                    .row()
+                    .align(Align::Center)
+                    .gap(10.0)
+                    .pad_xy(8.0, 2.0)
+                    .radius(widgets::RADIUS)
+                    .cursor(ossteam_ui::style::CursorIcon::Pointer)
+                    .when(!on_downloads, |d| {
+                        d.hover_style(move |s| s.background(hover))
+                    })
+                    .on_click(|g: &mut Gui, cx: &mut Cx<Gui>| g.show(Page::Downloads, cx))
+                    .child(
+                        text(format!("{} {name}", format::kind(j.kind())))
+                            .text_color(p.text)
+                            .nowrap(),
+                    )
+                    .child(
+                        panel()
+                            .width(140.0)
+                            .child(progress_bar_of(p, fraction, 4.0, p.accent)),
+                    )
+                    .child(text(pct).nowrap())
+                    .when_some(rate, |d, r| d.child(text(r).nowrap()))
+                    .when_some(more, |d, r| d.child(text(r).nowrap())),
+            )
         }
-        None => queue::counts(&q),
+        None => {
+            let c = queue::counts(&q);
+            (!c.is_empty()).then(|| text(c))
+        }
     };
-    let mut games = panel().row().gap(8.0);
+    let mut games = panel().row().align(Align::Center).gap(12.0);
     for g in store.running.values() {
         let id = g.app_id;
         let name = store
@@ -721,11 +890,14 @@ fn status_bar(m: &Model, p: Palette) -> El {
             panel()
                 .row()
                 .align(Align::Center)
-                .gap(4.0)
-                .child(text(format!("{name} running")))
+                .gap(8.0)
+                .child(dot(p.success, 7.0))
+                .child(text(format!("{name} running")).text_color(p.text))
                 .child(
                     button(p, widgets::id("stop-game", id), "Stop")
                         .danger()
+                        .small()
+                        .middle()
                         .on_click(move |g, _| {
                             if let Some(m) = g.model_mut() {
                                 m.run(move |c| c.stop_game(id), |_, ()| {});
@@ -737,8 +909,10 @@ fn status_bar(m: &Model, p: Palette) -> El {
     panel()
         .row()
         .align(Align::Center)
+        .height(34.0)
+        .no_shrink()
         .gap(16.0)
-        .pad_xy(16.0, 4.0)
+        .pad_xy(16.0, 0.0)
         .border_sides(
             Edges {
                 top: 1.0,
@@ -746,12 +920,19 @@ fn status_bar(m: &Model, p: Palette) -> El {
             },
             p.border,
         )
-        .background(p.surface)
+        .background(p.chrome)
         .font_size(SMALL)
         .text_color(p.muted)
-        .child(text(connection))
-        .child(text(account))
-        .when(!jobs.is_empty(), |d| d.child(text(jobs)))
+        .child(
+            panel()
+                .row()
+                .align(Align::Center)
+                .gap(6.0)
+                .child(dot(colour, 7.0))
+                .child(text(connection).nowrap()),
+        )
+        .child(text(account).nowrap())
+        .when_some(jobs, |d, j| d.child(j))
         .child(panel().grow())
         .child(games)
 }
@@ -766,43 +947,59 @@ fn notices(m: &Model, p: Palette) -> Option<El> {
         .absolute()
         .inset(Edges {
             right: 16.0.into(),
-            bottom: 40.0.into(),
+            bottom: 50.0.into(),
             ..Edges::all(ossteam_ui::style::Length::Auto)
         })
-        .width(360.0)
+        .width(380.0)
         .gap(8.0);
     for n in notices {
-        let color = match n.level {
-            NoticeLevel::Error => p.error,
-            NoticeLevel::Warning => p.warning,
-            _ => p.text,
+        let (colour, heading) = match n.level {
+            NoticeLevel::Error => (p.error, "Error"),
+            NoticeLevel::Warning => (p.warning, "Warning"),
+            _ => (p.accent, "Notice"),
         };
         let id = n.id;
         list = list.child(
             panel()
                 .row()
                 .align(Align::Start)
-                .gap(8.0)
-                .pad(12.0)
-                .radius(6.0)
+                .gap(12.0)
+                .pad(14.0)
+                .radius(widgets::CARD_RADIUS)
                 .border(1.0, p.border)
                 .background(p.surface)
                 .shadow(Shadow {
-                    color: Color::rgb(0).with_alpha(0.2),
+                    color: Color::rgb(0).with_alpha(if p.dark { 0.45 } else { 0.15 }),
                     offset_x: 0.0,
-                    offset_y: 2.0,
-                    blur: 6.0,
+                    offset_y: 6.0,
+                    blur: 14.0,
                     spread: 0.0,
                 })
                 .child(
-                    text(n.text.clone())
+                    panel()
+                        .width(4.0)
+                        .fill_height()
+                        .no_shrink()
+                        .radius(2.0)
+                        .background(colour),
+                )
+                .child(
+                    panel()
                         .grow()
-                        .font_size(widgets::TEXT)
-                        .text_color(color),
+                        .min_width(0.0)
+                        .gap(4.0)
+                        .child(
+                            text(heading)
+                                .font_size(SMALL)
+                                .font_weight(SEMIBOLD)
+                                .text_color(colour),
+                        )
+                        .child(text(n.text.clone()).font_size(widgets::TEXT)),
                 )
                 .child(
                     button(p, widgets::id("dismiss", id), "Dismiss")
                         .ghost()
+                        .small()
                         .on_click(move |g, _| {
                             if let Some(m) = g.model_mut() {
                                 m.dismiss_notice(id);
@@ -817,12 +1014,20 @@ fn notices(m: &Model, p: Palette) -> Option<El> {
 /// No daemon: connecting, or why there is none, with Retry (§1).
 fn down(p: Palette, reason: Option<&str>) -> El {
     let body = match reason {
-        None => muted(p, "Connecting to ossteamd…"),
+        None => panel().gap(8.0).child(
+            text("Connecting to ossteamd…")
+                .font_size(widgets::HEADING)
+                .text_color(p.muted),
+        ),
         Some(reason) => panel()
-            .gap(12.0)
-            .child(text("Cannot reach ossteamd").text_color(p.error))
-            .child(muted(p, reason))
-            .child(button(p, "retry", "Retry").on_click(|g, cx| {
+            .gap(16.0)
+            .child(
+                text("Cannot reach ossteamd")
+                    .font_size(widgets::TITLE)
+                    .font_weight(SEMIBOLD),
+            )
+            .child(callout(p, reason, Tone::Error))
+            .child(button(p, "retry", "Retry").large().on_click(|g, cx| {
                 if matches!(g.connection, Connection::Down(_)) {
                     g.connect();
                     cx.blur();
@@ -831,13 +1036,13 @@ fn down(p: Palette, reason: Option<&str>) -> El {
     };
     panel().fill().center().child(
         panel()
-            .width(420.0)
-            .gap(16.0)
-            .pad(24.0)
-            .radius(8.0)
+            .width(460.0)
+            .gap(28.0)
+            .pad(32.0)
+            .radius(14.0)
             .border(1.0, p.border)
             .background(p.surface)
-            .child(text("ossteam").font_size(widgets::TITLE))
+            .child(brand(p, 20.0))
             .child(body),
     )
 }

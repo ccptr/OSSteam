@@ -17,14 +17,27 @@ reports, and the same thing the CLI would print.
 
 One window. From top to bottom:
 
-- a header with the three pages, Library, Downloads and Settings, and
-  the account menu (§4.6);
+- a top bar with ossteam's name, the three pages, Library, Downloads
+  (with the number of unfinished jobs, when there are any) and Settings,
+  a line under the page shown, and at the right the account button: the
+  account's picture (its first letter on a colour from its Steam ID), its
+  persona name, and a dot and word for its persona state, or *Not logged
+  on* (§4.6);
 - the page;
 - the status bar (§4.7).
 
-The App page (§4.3) opens from the library and replaces the Library
-page until it is closed. Notices (§2.4) appear over the bottom right
-corner of the page.
+The Library page is a sidebar beside a main pane (§4.2). The App page
+(§4.3) opens in the main pane, beside the sidebar, until it is closed.
+Notices (§2.4) appear over the bottom right corner of the page.
+
+The pages follow one look in both appearances (`theme.rs`, the
+controls in `widgets.rs`): cards with rounded corners for groups of
+facts and controls, small upper-case labels over sections, coloured
+pills for states (a job's state and kind, *Update*, *Running*, a
+setting's source), and buttons in a few kinds: the main action of a
+page large (Play green, Install and Update in the accent colour),
+secondary and danger buttons, and small ghost buttons for lesser
+actions.
 
 Two states replace the whole window content:
 
@@ -159,7 +172,25 @@ sent, and its buffer is zeroed (IPC-10).
 ### 4.2 Library
 
 The apps of `ListApps`, top-level only; DLC appear on their parent's App
-page.
+page. The page is a sidebar and a main pane:
+
+- **The sidebar**: the search, the filters as two chips, *All apps*
+  with the number shown (it closes the App page and shows the grid),
+  the loading state, and the **list**: one row per app with its name,
+  in full colour when installed and faint when not, and a pill for what
+  it is doing: *Running*, the running job's percentage or another
+  job's state, or *Update*.
+- **The main pane**: the **grid** of capsules, under a heading naming
+  the filter and the number of apps and of installed apps; or the App
+  page of the app chosen. Each capsule has the app's name under it and
+  the same pill as the list, over its top left corner.
+
+The list and the grid share one selection. In the list, the arrows,
+Home, End, Page Up and Page Down move it, and the App page of the
+selected app opens beside the list once they have rested 150 ms, the
+list keeping the focus; a click opens it the same way. Enter opens it at
+once and moves the focus into it. In the grid, the arrows move the
+selection and Enter or a click opens the App page with the focus.
 
 - **Search** sends `ListApps{filter}`, 150 ms after the last key press,
   so that the GUI matches the CLI's `library <filter>` exactly (LEAF-3).
@@ -169,10 +200,9 @@ page.
 - **Filters:** *Installed* (`installed_only`) and *Updates*
   (`AppSummary.update_available`, §5; filtered in the view, because
   `ListApps` has no such parameter).
-- **Grid** (default) and **list** layouts, both virtualised (only the
-  visible rows are built): the grid as rows of capsules, the list as one row per
-  app with its name and install state. (`AppSummary` has no size; the
-  App page shows it.)
+- **Grid** and **list**, both virtualised (only the visible rows are
+  built): the grid as rows of capsules, the list as one row per app.
+  (`AppSummary` has no size; the App page shows it.)
 - **Artwork.** A grid cell asks for `GetAsset{CAPSULE}`, with `high_dpi`
   when the window's scale factor is above 1, only while the row is
   visible, at most eight requests at once, the most recently asked for
@@ -201,14 +231,24 @@ Choosing an app opens its App page.
 From `GetApp` and `GetLaunchOptions`, plus the app's jobs and running
 game from the store:
 
-- **Header:** `GetAsset{HERO}` with `LOGO` over it; `HEADER` when the app
-  has no hero; the name alone when neither exists. These are asked for
+- **Header:** `GetAsset{HERO}` across the main pane with `LOGO` over its
+  bottom left corner, the hero's lower part fading into the page;
+  `HEADER` beside the name when the app has no hero; the name alone when
+  neither exists. A small *All apps* button over its top left corner
+  closes the page. These are asked for
   and decoded as capsules are (§4.2), at the size they are drawn in device pixels: the
-  hero to fill the window's width, rounded up to 64 pixels, and 240
+  hero to fill the window's width, rounded up to 64 pixels, and 320
   points high; the logo to fit in 320 × 140 points without being
   enlarged; the header to fill 460 × 215 points. The eight most
   recently drawn are kept, for every App page together.
-- **State and main action:**
+- **State and main action**, in a card under the header: the main
+  action as a large button, a word on the state beside it, the size,
+  branch and build of an install, and at the right Verify and
+  Uninstall… (*Manage*). A chooser, the uninstall confirmation and an
+  error appear in the same card, under them. The rest of the page is
+  two columns, the narrow one going under the wide one in a narrow
+  window: *Launch* (the arguments), *DLC*, *Compatibility* and *Last
+  run* in the wide one, *Details* in the narrow one, each a card.
 
   | State | Action |
   |---|---|
@@ -248,12 +288,17 @@ game from the store:
   pid is not that of the run that ended, which sent none, is said to be
   from an earlier run. Nothing is shown for an app with neither.
 
-Escape or Back returns to the library with its scroll position and
-search kept.
+Escape, *All apps* in the sidebar or the header's *All apps* button
+returns to the grid with its scroll position and search kept, and the
+focus goes to the sidebar's list.
 
 ### 4.4 Downloads
 
-The jobs of `ListJobs`, in two lists:
+The jobs of `ListJobs`. The running job, if there is one, is shown on
+its own above the others, larger: its name, a wide progress bar, its
+percentage, and its rate and time left. The other unfinished jobs are
+listed under *Up next*, and finished ones under *Completed*. Each line
+has the app's name and pills for the job's kind and state. Otherwise:
 
 - **Queue:** unfinished jobs (`QUEUED`, `RUNNING`, `PAUSED`, `FAILED`) in
   the order the daemon runs them: priority, highest first, then creation
@@ -261,7 +306,8 @@ The jobs of `ListJobs`, in two lists:
   `bytes_done / bytes_total` (`downloaded / download_total` while
   `DOWNLOADING`), the rate, and the error of a failed job. Pause, Resume
   and Cancel call their methods.
-- **Reordering.** Move up, Move down, and Move to top. The GUI computes
+- **Reordering.** Up, Down and Top (Move up, Move down and Move to
+  top). The GUI computes
   the queue order it wants and the fewest `SetJobPriority` calls that
   produce it: from the bottom up, a job keeps its priority if it already
   sorts before the job after it, and is otherwise raised just enough
@@ -276,7 +322,10 @@ The jobs of `ListJobs`, in two lists:
 
 ### 4.5 Settings
 
-Sections:
+A list of sections down the left; the one chosen is shown beside it,
+with a line on what it is for. A section that does not apply (Discovery
+without `game_isolation`, Account without an account, Compatibility
+off Linux) is not listed. Sections:
 
 - **Library folders:** `ListLibraryFolders` with free space and app count;
   Add (a system folder picker, then `AddLibraryFolder`) and Remove.
@@ -295,8 +344,9 @@ Sections:
   above; and Stop ossteamd (`Shutdown`; when it fails with `CONFLICT`
   because games run, the GUI offers to stop them too with `force`).
 
-Every setting shows its value, where it comes from (default, file or
-override) and, for an override, a reset. Booleans are switches; integers
+Every setting is a row: its name and description, a pill for where its
+value comes from (default, file or override) and, for an override, a
+reset, with its control at the right. Booleans are switches; integers
 and strings are text fields that send `SetSetting` on Enter or when focus
 leaves, and show the daemon's `INVALID_ARGUMENT` message on failure.
 While a change is on its way, its control shows the value the user
@@ -308,16 +358,18 @@ A failed change shows the daemon's value again, with the message.
 
 ### 4.6 Account menu
 
-The active account's persona name and state; the other remembered
+The active account's picture, persona name and state; the other remembered
 accounts (`SwitchAccount`); Add account (the Login page; starting a
 login there logs the active account off first, ipc.md §5.2); Log out.
 
 ### 4.7 Status bar
 
-The connection state, the active account and whether it is logged on,
-a summary of unfinished jobs (the running job's app and percentage, and
-how many more are queued; with none running, how many are queued, paused
-and failed), and the running games, each with Stop.
+The connection state with a coloured dot, the active account and
+whether it is logged on, a summary of unfinished jobs (the running job's
+app, a small progress bar, its percentage and rate, and how many more are
+queued, all of which opens the Downloads page; with none running, how
+many are queued, paused and failed), and the running games, each with
+Stop.
 
 ## 5. IPC additions
 
@@ -357,9 +409,9 @@ to `compat.default_tool`.
 |---|---|---|
 | Ctrl-1, Ctrl-2, Ctrl-3 | Cmd-1, Cmd-2, Cmd-3 | Library, Downloads, Settings |
 | Ctrl-F | Cmd-F | Focus the library search |
-| Arrows, Home, End, Page Up, Page Down | same | Move the library selection |
+| Arrows, Home, End, Page Up, Page Down | same | Move the library selection; in the sidebar's list, the App page follows it after 150 ms |
 | Page Up, Page Down, Home, End | same | Scroll the App, Downloads, Settings or Login page (Home and End in a text field move its cursor) |
-| Enter | Return | Open the selected app |
+| Enter | Return | Open the selected app, with the focus |
 | Ctrl-Enter | Cmd-Return | Play or install the selected or open app |
 | Ctrl-Q | Cmd-Q | Quit (the daemon keeps running) |
 

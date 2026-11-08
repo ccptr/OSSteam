@@ -15,7 +15,8 @@ use crate::queue::{self, Move};
 use crate::rate;
 use crate::theme::Palette;
 use crate::widgets::{
-    self, El, SMALL, button, error_text, group, muted, progress_bar, scrolling_page, section, title,
+    self, El, SEMIBOLD, Tone, button, error_text, muted, page_title, pill, progress_bar,
+    scrolling_page, section,
 };
 
 #[derive(Default)]
@@ -77,10 +78,18 @@ fn job_call(
     }
 }
 
-/// A job's line: its app, kind and phase, progress, rate and time left,
-/// its error, and Pause, Resume and Cancel. `position` is its index and
-/// the queue's length, for the move buttons of the Downloads page.
-pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Palette) -> El {
+/// What a job's line says: its app, phase and progress, rate and time
+/// left, and its errors.
+struct JobWords {
+    name: String,
+    detail: String,
+    speed: Option<String>,
+    fraction: Option<f32>,
+    bar: bool,
+    errors: Vec<String>,
+}
+
+fn words(m: &Model, job: &v1::Job) -> JobWords {
     let id = job.job_id;
     let state = job.state();
     let name = m
@@ -92,32 +101,90 @@ pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Pa
     // A job that stopped part way, paused or failed or queued again,
     // shows how far it got.
     let started = queue::is_unfinished(job) && format::fraction(&progress).is_some();
-    let detail = match state {
-        JobState::Running => format::progress(&progress),
-        s if started => format!("{}, {}", format::state(s), format::progress(&progress)),
-        s => format::state(s).to_owned(),
+    // The state itself is in its pill.
+    let detail = if state == JobState::Running || started {
+        format::progress(&progress)
+    } else {
+        String::new()
     };
-    let mut speed = String::new();
+    let mut speed = None;
     if state == JobState::Running
         && let Some(r) = m.rates.get(id)
     {
+        let mut s = String::new();
         if let Some(bps) = r.per_second() {
-            speed = format!("{}/s", format::size(bps as u64));
+            s = format!("{}/s", format::size(bps as u64));
         }
         if let Some(left) = r.time_left(Instant::now(), rate::remaining(&progress)) {
-            speed = format!("{speed}, {} left", format::duration(left));
+            s = if s.is_empty() {
+                format!("{} left", format::duration(left))
+            } else {
+                format!("{s}, {} left", format::duration(left))
+            };
         }
+        speed = (!s.is_empty()).then_some(s);
     }
-    let error = job
-        .error
-        .as_ref()
-        .filter(|_| state == JobState::Failed)
-        .map(|e| e.message.clone());
-    let call_error = m.job_errors.get(&id).cloned();
+    let mut errors = Vec::new();
+    if state == JobState::Failed
+        && let Some(e) = &job.error
+    {
+        errors.push(e.message.clone());
+    }
+    if let Some(e) = m.job_errors.get(&id) {
+        errors.push(e.clone());
+    }
+    JobWords {
+        name,
+        detail,
+        speed,
+        fraction: format::fraction(&progress),
+        bar: state == JobState::Running || started,
+        errors,
+    }
+}
 
+/// The tone of a job's state.
+fn tone(state: JobState) -> Tone {
+    match state {
+        JobState::Running => Tone::Accent,
+        JobState::Failed => Tone::Error,
+        JobState::Done => Tone::Success,
+        JobState::Paused => Tone::Warning,
+        _ => Tone::Neutral,
+    }
+}
+
+/// Pause, Resume and Cancel, and for the Downloads page the moves.
+/// `position` is the job's index in the queue and the queue's length.
+fn job_buttons(job: &v1::Job, position: Option<(usize, usize)>, p: Palette) -> El {
+    let id = job.job_id;
+    let state = job.state();
     // Pause and Resume share an id, and so a focus handle: the one that
     // replaces the other keeps the focus.
-    let mut buttons = panel().row().gap(4.0);
+    let mut buttons = panel().row().align(Align::Center).gap(4.0).no_shrink();
+    if let Some((index, len)) = position {
+        for (label, tip, key, mv, enabled) in [
+            ("Up", "Move up", "move-up", Move::Up, index > 0),
+            (
+                "Down",
+                "Move down",
+                "move-down",
+                Move::Down,
+                index + 1 < len,
+            ),
+            ("Top", "Move to top", "move-top", Move::ToTop, index > 0),
+        ] {
+            buttons = buttons.child(
+                button(p, widgets::id(key, id), label)
+                    .ghost()
+                    .small()
+                    .middle()
+                    .tooltip(tip)
+                    .disabled(!enabled)
+                    .on_click(move |g, _| reorder(g, index, mv)),
+            );
+        }
+    }
     if matches!(state, JobState::Queued | JobState::Running) {
         buttons = buttons.child(
             button(p, widgets::id("pause-resume", id), "Pause")
@@ -128,7 +195,6 @@ pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Pa
     if matches!(state, JobState::Paused | JobState::Failed) {
         buttons = buttons.child(
             button(p, widgets::id("pause-resume", id), "Resume")
-                .secondary()
                 .on_click(move |g, _| job_call(g, id, move |c| c.resume_job(id).map(drop))),
         );
     }
@@ -139,48 +205,107 @@ pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Pa
                 .on_click(move |g, _| job_call(g, id, move |c| c.cancel_job(id).map(drop))),
         );
     }
-    if let Some((index, len)) = position {
-        for (label, key, mv, enabled) in [
-            ("Move up", "move-up", Move::Up, index > 0),
-            ("Move down", "move-down", Move::Down, index + 1 < len),
-            ("Move to top", "move-top", Move::ToTop, index > 0),
-        ] {
-            buttons = buttons.child(
-                button(p, widgets::id(key, id), label)
-                    .ghost()
-                    .disabled(!enabled)
-                    .on_click(move |g, _| reorder(g, index, mv)),
-            );
-        }
-    }
+    buttons
+}
 
-    let mut words = panel().row().gap(12.0).child(muted(p, detail));
-    if !speed.is_empty() {
-        words = words.child(muted(p, speed));
-    }
+/// A job's line: its app, kind and phase, progress, rate and time left,
+/// its error, and Pause, Resume and Cancel. `position` is its index and
+/// the queue's length, for the move buttons of the Downloads page.
+pub fn job_row(m: &Model, job: &v1::Job, position: Option<(usize, usize)>, p: Palette) -> El {
+    let w = words(m, job);
+    let state = job.state();
     panel()
-        .gap(4.0)
-        .pad_xy(0.0, 8.0)
+        .gap(8.0)
+        .pad_xy(0.0, 4.0)
         .child(
             panel()
                 .row()
                 .align(Align::Center)
                 .gap(8.0)
-                .child(text(name).font_size(widgets::TEXT))
                 .child(
-                    text(format::kind(job.kind()))
-                        .font_size(SMALL)
-                        .text_color(p.muted),
+                    text(w.name)
+                        .font_size(widgets::TEXT)
+                        .font_weight(SEMIBOLD)
+                        .min_width(0.0),
                 )
+                .child(pill(p, format::kind(job.kind()), Tone::Neutral))
+                .child(pill(p, format::state(state), tone(state)))
                 .child(panel().grow())
-                .child(buttons),
+                .child(job_buttons(job, position, p)),
         )
-        .when(state == JobState::Running || started, |d| {
-            d.child(progress_bar(p, format::fraction(&progress)))
+        .when(w.bar, |d| d.child(progress_bar(p, w.fraction)))
+        .when(!w.detail.is_empty() || w.speed.is_some(), |d| {
+            d.child(
+                panel()
+                    .row()
+                    .gap(12.0)
+                    .child(muted(p, w.detail).grow())
+                    .when_some(w.speed, |d, s| d.child(muted(p, s))),
+            )
         })
-        .child(words)
-        .when_some(error, |d, e| d.child(error_text(p, e)))
-        .when_some(call_error, |d, e| d.child(error_text(p, e)))
+        .children(w.errors.into_iter().map(|e| error_text(p, e)))
+}
+
+/// The running job at the top of the Downloads page, larger.
+fn featured(m: &Model, job: &v1::Job, position: (usize, usize), p: Palette) -> El {
+    let w = words(m, job);
+    let pct = w
+        .fraction
+        .map(|f| format!("{:.0}%", f * 100.))
+        .unwrap_or_else(|| "…".to_owned());
+    widgets::card(p)
+        .pad(22.0)
+        .gap(16.0)
+        .child(
+            panel()
+                .row()
+                .align(Align::Center)
+                .gap(10.0)
+                .child(
+                    panel()
+                        .grow()
+                        .min_width(0.0)
+                        .gap(4.0)
+                        .child(text(w.name).font_size(widgets::TITLE).font_weight(SEMIBOLD))
+                        .child(
+                            panel()
+                                .row()
+                                .gap(6.0)
+                                .child(pill(p, format::kind(job.kind()), Tone::Neutral))
+                                .child(pill(p, format::state(job.state()), Tone::Accent)),
+                        ),
+                )
+                .child(job_buttons(job, Some(position), p)),
+        )
+        .child(widgets::progress_bar_of(p, w.fraction, 10.0, p.accent))
+        .child(
+            panel()
+                .row()
+                .align(Align::End)
+                .gap(16.0)
+                .child(
+                    text(pct)
+                        .font_size(widgets::DISPLAY)
+                        .font_weight(widgets::BOLD),
+                )
+                .child(muted(p, w.detail).grow().min_width(0.0))
+                .when_some(w.speed, |d, s| {
+                    d.child(text(s).font_size(widgets::HEADING).font_weight(500))
+                }),
+        )
+        .children(w.errors.into_iter().map(|e| error_text(p, e)))
+}
+
+/// Jobs in a card, a line between each.
+fn job_list(rows: Vec<El>, p: Palette) -> El {
+    let mut card = widgets::card(p).gap(10.0).pad_xy(18.0, 10.0);
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            card = card.child(widgets::divider(p));
+        }
+        card = card.child(r);
+    }
+    card
 }
 
 pub fn view(g: &Gui, m: &Model, p: Palette, _cx: &ViewCx) -> El {
@@ -188,33 +313,47 @@ pub fn view(g: &Gui, m: &Model, p: Palette, _cx: &ViewCx) -> El {
     let queue = queue::queue(m.store.jobs.values());
     let history = queue::history(m.store.jobs.values());
     let len = queue.len();
+    let running = queue.iter().position(|j| j.state() == JobState::Running);
 
-    let queue_list: El = if queue.is_empty() {
-        muted(p, "Nothing is queued.")
-    } else {
-        panel().children(
-            queue
-                .iter()
-                .enumerate()
-                .map(|(i, j)| job_row(m, j, Some((i, len)), p)),
-        )
+    let sub = match len {
+        0 => "Nothing is queued.".to_owned(),
+        1 => "1 job in the queue.".to_owned(),
+        n => format!("{n} jobs in the queue."),
     };
-    let history_list: El = if history.is_empty() {
-        muted(p, "No finished jobs since ossteamd started.")
+    let up_next: Vec<El> = queue
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != running)
+        .map(|(i, j)| job_row(m, j, Some((i, len)), p))
+        .collect();
+    let up_next: El = if up_next.is_empty() {
+        widgets::card(p).child(widgets::empty_state(
+            p,
+            "Nothing waiting",
+            "Installs, updates and verifies you start wait here.",
+        ))
     } else {
-        panel().children(history.iter().map(|j| job_row(m, j, None, p)))
+        job_list(up_next, p)
+    };
+    let done: El = if history.is_empty() {
+        widgets::card(p).child(widgets::empty_state(
+            p,
+            "No finished jobs",
+            "Jobs finished since ossteamd started show here.",
+        ))
+    } else {
+        job_list(history.iter().map(|j| job_row(m, j, None, p)).collect(), p)
     };
 
     let body = panel()
-        .gap(16.0)
-        .pad(24.0)
+        .gap(24.0)
+        .pad(32.0)
         .child(
             panel()
                 .row()
                 .align(Align::Center)
                 .gap(12.0)
-                .child(title("Downloads"))
-                .child(panel().grow())
+                .child(page_title(p, "Downloads", Some(sub)))
                 .child(
                     button(p, "update-all", "Update all")
                         .secondary()
@@ -226,13 +365,24 @@ pub fn view(g: &Gui, m: &Model, p: Palette, _cx: &ViewCx) -> El {
             d.child(error_text(p, e))
         })
         .when(!logged_in, |d| {
-            d.child(muted(p, "Jobs belong to an account; sign in to see them."))
+            d.child(widgets::callout(
+                p,
+                "Jobs belong to an account; sign in to see them.",
+                Tone::Warning,
+            ))
         })
-        .child(section(p, "Queue", group(p).child(queue_list)))
-        .child(section(p, "History", group(p).child(history_list)));
+        .when_some(running, |d, i| {
+            d.child(section(
+                p,
+                "Downloading",
+                featured(m, queue[i], (i, len), p),
+            ))
+        })
+        .child(section(p, "Up next", up_next))
+        .child(section(p, "Completed", done));
     scrolling_page(&g.downloads.scroll)
         .id("downloads-page")
         .focus(page_focus())
         .fill()
-        .child(body)
+        .child(widgets::centred(1000.0, body))
 }

@@ -20,7 +20,7 @@ use ossteam_ui::style::{Edges, Length, Styled};
 use ossteam_ui::window::Cx;
 
 use crate::gui::{Gui, Page};
-use crate::pages::library::{self, Layout};
+use crate::pages::library::{self, Pane};
 use crate::widgets::El;
 
 pub const ENV: &str = "OSSTEAM_GUI_BENCH";
@@ -101,8 +101,10 @@ pub struct LibraryBench {
     running: bool,
     /// A frame began and was not presented yet.
     in_frame: bool,
-    /// The next frame changes the layout: it is not counted.
+    /// The next frame changes the pane scrolled: it is not counted.
     skip: bool,
+    /// The pane being scrolled: the grid, then the sidebar's list.
+    pane: Pane,
     frames: Frames,
     results: Vec<(&'static str, Summary)>,
 }
@@ -154,16 +156,18 @@ pub fn library_before_view(g: &mut Gui, cx: &mut Cx<Gui>) {
     }
     b.running = true;
     println!("library scroll: {apps} apps");
-    g.library.layout = Layout::Grid;
-    g.library.scroll.set_offset(0.0);
+    b.pane = Pane::Grid;
+    g.library.grid_scroll.set_offset(0.0);
     cx.on_next_frame(step);
 }
 
 /// After each present: one row further, until the bottom.
 fn step(g: &mut Gui, cx: &mut Cx<Gui>) {
     let now = Instant::now();
-    let layout = g.library.layout;
-    let scroll = g.library.scroll.clone();
+    let Some(pane) = g.library.bench.as_ref().map(|b| b.pane) else {
+        return;
+    };
+    let scroll = g.library.scroll(pane).clone();
     let Some(b) = &mut g.library.bench else {
         return;
     };
@@ -172,17 +176,17 @@ fn step(g: &mut Gui, cx: &mut Cx<Gui>) {
     }
     let (max, y) = (scroll.max_offset(), scroll.offset());
     if max > 0.0 && y < max {
-        scroll.set_offset((y + library::row_height(layout)).min(max));
+        scroll.set_offset((y + library::row_height(pane)).min(max));
     } else {
-        let name = match layout {
-            Layout::Grid => "grid",
-            Layout::List => "list",
+        let name = match pane {
+            Pane::Grid => "grid",
+            Pane::List => "list",
         };
         let summary = b.frames.summary(cx.refresh_interval());
         b.frames.reset();
         println!("library scroll, {name}: {summary}");
         b.results.push((name, summary));
-        if layout == Layout::List {
+        if pane == Pane::List {
             let met = b.results.iter().all(|(_, s)| s.met());
             println!(
                 "library scroll: budget {}",
@@ -192,8 +196,8 @@ fn step(g: &mut Gui, cx: &mut Cx<Gui>) {
             return;
         }
         b.skip = true;
-        g.library.layout = Layout::List;
-        scroll.set_offset(0.0);
+        b.pane = Pane::List;
+        g.library.list_scroll.set_offset(0.0);
     }
     cx.on_next_frame(step);
 }

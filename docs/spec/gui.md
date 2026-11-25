@@ -316,10 +316,11 @@ game from the store:
   action as a large button, a word on the state beside it, the size,
   branch and build of an install in small capitals over their values,
   and at the right Verify and Uninstall… (*Manage*). A chooser, the
-  uninstall confirmation and an error appear in a card under the bar. The rest of the page is
-  two columns, the narrow one going under the wide one in a narrow
-  window: *Launch* (the arguments), *DLC*, *Compatibility* and *Last
-  run* in the wide one, *Details* in the narrow one, each a card.
+  uninstall confirmation and an error appear in a card under the bar.
+  The rest of the page is two columns, the narrow one going under the
+  wide one in a narrow window: *Launch* (the arguments), *DLC*,
+  *Compatibility* and *Last run* in the wide one, *Details* in the
+  narrow one, each a card.
 
   | State | Action |
   |---|---|
@@ -397,9 +398,9 @@ and pills for the job's kind and state. Otherwise:
 ### 4.5 Settings
 
 A list of sections down the left, each with its icon; the one chosen is
-shown beside it, under its name and a line on what it is for. A section that does not apply (Discovery
-without `game_isolation`, Account without an account, Compatibility
-off Linux) is not listed. Sections:
+shown beside it, under its name and a line on what it is for. A section
+that does not apply (Discovery without `game_isolation`, Account without
+an account, Compatibility off Linux) is not listed. Sections:
 
 - **Library folders:** `ListLibraryFolders` with free space and app count;
   Add (a system folder picker, then `AddLibraryFolder`) and Remove.
@@ -432,9 +433,10 @@ A failed change shows the daemon's value again, with the message.
 
 ### 4.6 Account menu
 
-The active account's picture, persona name and state; the other remembered
-accounts (`SwitchAccount`); Add account (the Login page's sign-in form; starting a
-login there logs the active account off first, ipc.md §5.2); Log out.
+The active account's picture, persona name and state; the other
+remembered accounts (`SwitchAccount`); Add account (the Login page's
+sign-in form; starting a login there logs the active account off first,
+ipc.md §5.2); Log out.
 
 ### 4.7 Status bar
 

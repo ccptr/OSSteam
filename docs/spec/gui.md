@@ -253,10 +253,43 @@ can be typed again; with an account, the GUI goes to the Library page.
 The password field is cleared as soon as the request is sent, and its
 buffer is zeroed (IPC-10).
 
-The official client shows the QR code at once only on a screen at least
-700 pixels wide; on a narrower one it offers a button that shows it.
-ossteam shows it at once: none of the screens it runs on is that
-narrow.
+**Where the Login page differs from the official client.** These are
+from the official client's UI code (read 2026-11-25), not from
+watching its window:
+
+- **Narrow screens.** The official client shows the QR code at once
+  only on a screen at least 700 pixels wide; on a narrower one it
+  offers a button that shows it. ossteam always shows it at once.
+- **A scanned code.** Once a phone has scanned the code, the official
+  client blurs it and shows a spinner until the sign-in finishes or
+  fails. ossteam keeps showing the code: the daemon does not pass on
+  that the code was scanned (`had_remote_interaction` in Steam's poll
+  answer).
+- **An ended QR login.** The official client blurs the code and puts a
+  round arrow over it to start a new one. ossteam shows why the login
+  ended, in words, with *Try again*.
+- **Other password failures.** A wrong password leaves the form and the
+  code in both. For any other failure (Steam unreachable, too many
+  attempts) the official client replaces the form and the code with
+  the error and a way to try again; ossteam keeps the form and the
+  QR login, with the error above them.
+- **The last account's token rejected.** The official client opens the
+  form with that account's name filled in. ossteam opens the form
+  empty; the daemon has already forgotten the account (§4.1, *Choose an
+  account*).
+- **The account tiles.** The official client shows at most eight
+  accounts, and each has a menu to remove it. ossteam shows every
+  remembered account and cannot remove one there: only `Logout` forgets
+  an account, and only the active one, so removing another means
+  switching to it and logging out.
+- **Changing accounts.** The official client's Change account opens its
+  account chooser in a dialog, and adding an account restarts it to the
+  sign-in screen. ossteam's account menu lists the accounts itself
+  (§4.6), and Add account opens the sign-in form.
+- **The switch's other place.** The official client also shows "Ask
+  which account to use" in its interface settings. ossteam has no
+  interface section, so the switch is under Account (§4.5), or under
+  Daemon without an account.
 
 ### 4.2 Library
 

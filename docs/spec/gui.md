@@ -198,7 +198,8 @@ a late reply undo a newer state (GUI-2).
 
 A login started here takes `LoginPrompt` events from the moment the
 request is sent, for the same reason; prompts of a login another client
-started are not shown.
+started are not shown. A `QR_URL` prompt and a `LoginEnded` with `qr`
+set belong to the QR login, the others to the password login (§4.1).
 
 ## 4. Pages
 
@@ -207,35 +208,55 @@ started are not shown.
 The page is a box in the middle of the window (§1.1), in one of two
 states:
 
-- **Choose an account.** Shown first when `ListAccounts` has accounts,
-  as at startup with no account signed in: a heading, a tile for each
-  account (its picture, large, and its persona name under it, and its
-  account name when the persona name differs) and a tile with a plus to
-  add one. Choosing an account calls `SwitchAccount`; the plus shows
-  the sign-in form, which has a back arrow to return. Arrows move
-  between the tiles, and Enter chooses. An account whose token was
-  rejected is not listed by the daemon; it logs in again through the
-  form.
+- **Choose an account.** Shown first when `ListAccounts` has accounts
+  and none is signed in: at startup when the daemon was asked to wait
+  for a choice (`session.ask_account_at_start`, `ipc.md` §5.4), and
+  when the active account logged out or its token was rejected. A
+  heading, a tile for each account (its picture, large, and its persona
+  name under it, and its account name when the persona name differs), a
+  tile with a plus to add one, and under them the switch *Ask which
+  account to use each time ossteam starts*, which sets
+  `session.ask_account_at_start` (the official client shows its own
+  such switch in the same place, and in its interface settings).
+  Choosing an account calls `SwitchAccount`; the plus shows the sign-in
+  form, which has a back arrow to return. Arrows move between the
+  tiles, and Enter chooses. An account whose token was rejected is not
+  listed by the daemon; it logs in again through the form.
 - **Sign in.** Shown first when there are no accounts, and after the
   plus. Two columns: at the left the account name, the password,
   "Remember me" (default on) and Sign in, sent with
-  `LoginWithCredentials`; at the right *Show QR code*, which calls
-  `LoginWithQr` and then shows the QR code of each `LoginPrompt` with
-  `QR_URL`, with the text "Scan with the Steam mobile app". The code is
-  drawn from the URL in the GUI; it is never fetched. The QR login
-  starts only when asked for, so the two never run at once.
-- **Steam Guard.** A `LoginPrompt` replaces the form with what it asks:
-  a code field for `EMAIL_CODE` (naming `hint`'s domain) or
-  `DEVICE_CODE`, sent with `SubmitGuardCode` and the prompt's kind; for
-  `DEVICE_CONFIRMATION`, the text that the sign-in waits for approval in
-  the mobile app, or by email when `hint` says so. When both a code and
-  a confirmation are offered, both show.
+  `LoginWithCredentials`; at the right the QR code, with the text "Scan
+  it with the Steam mobile app". As the official client does, the QR
+  login starts as soon as the form shows (`LoginWithQr`, with the
+  form's Remember me) and runs beside the password: the code is there
+  while the password is typed, while it is being sent, and after Steam
+  refuses it, and the first of the two to finish signs in. The code is
+  that of the latest `LoginPrompt` with `QR_URL`, drawn from the URL in
+  the GUI; it is never fetched. A QR login that ends without signing
+  in (the code expired, Steam was unreachable) leaves the error in the
+  code's square with *Try again*, which starts a new one. Leaving the
+  form (the back arrow, another page) cancels the QR login, and coming
+  back starts a new one; changing Remember me starts a new one with the
+  new choice.
+- **Steam Guard.** Once Steam accepts the password, the daemon ends the
+  QR login (`ipc.md` §5.2) and the form gives way to what the password
+  login asks for: a code field for `EMAIL_CODE` (naming `hint`'s
+  domain) or `DEVICE_CODE`, sent with `SubmitGuardCode` and the
+  prompt's kind; for `DEVICE_CONFIRMATION`, the text that the sign-in
+  waits for approval in the mobile app, or by email when `hint` says so.
+  When both a code and a confirmation are offered, both show.
 
-Cancel calls `CancelLogin`. `LoginEnded` with an error shows it above the
-form and keeps the account name, and the cursor goes to the password
-field so the password can be typed again; with an account, the GUI goes
-to the Library page. The password field is cleared as soon as the request is
-sent, and its buffer is zeroed (IPC-10).
+Cancel calls `CancelLogin` and brings the form back, with a new QR
+login. `LoginEnded` with an error shows it above the form and keeps the
+account name, and the cursor goes to the password field so the password
+can be typed again; with an account, the GUI goes to the Library page.
+The password field is cleared as soon as the request is sent, and its
+buffer is zeroed (IPC-10).
+
+The official client shows the QR code at once only on a screen at least
+700 pixels wide; on a narrower one it offers a button that shows it.
+ossteam shows it at once: none of the screens it runs on is that
+narrow.
 
 ### 4.2 Library
 
@@ -413,8 +434,10 @@ an account, Compatibility off Linux) is not listed. Sections:
   above says it; whether the daemon holds the official client's entries;
   and the `discovery.take_over_official` switch with its risks written
   under it. Turning it on asks for confirmation with the risks' text.
-- **Account:** persona state (`SetPersonaState`), Log out (`Logout`,
-  confirmed).
+- **Account:** persona state (`SetPersonaState`),
+  `session.ask_account_at_start`, and Log out (`Logout`, confirmed).
+  Without an account the section is not listed, and the setting is
+  under Daemon instead, as well as under the account tiles (§4.1).
 - **Daemon:** version, pid, uptime and protocol; every setting not shown
   above; and Stop ossteamd (`Shutdown`; when it fails with `CONFLICT`
   because games run, the GUI offers to stop them too with `force`).
@@ -435,8 +458,9 @@ A failed change shows the daemon's value again, with the message.
 
 The active account's picture, persona name and state; the other
 remembered accounts (`SwitchAccount`); Add account (the Login page's
-sign-in form; starting a login there logs the active account off first,
-ipc.md §5.2); Log out.
+sign-in form, whose QR login starts at once and so logs the active
+account off, ipc.md §5.2, as the official client goes back to its
+sign-in screen for Add account); Log out.
 
 ### 4.7 Status bar
 

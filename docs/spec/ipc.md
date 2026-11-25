@@ -158,7 +158,7 @@ between connecting and the logon answer.
 | `LoginWithCredentials{username, password, remember}` | Starts a credential login (`auth.md` §2). The response comes once Steam has accepted the start, which may take a while if servers must be tried first, so clients should allow 90 s. Wrong passwords and other refusals fail here with `NOT_LOGGED_IN`; Steam being unreachable or rate-limiting fails with `NETWORK`. |
 | `LoginWithQr{remember}` | Starts a QR login (`auth.md` §3). |
 | `SubmitGuardCode{code, kind}` | Answers an `EMAIL_CODE` or `DEVICE_CODE` prompt. `kind` may be left unspecified when the login offers one kind of code. A rejected code fails with `NOT_LOGGED_IN`; the login stays open for another try. Without a login waiting, `CONFLICT`. |
-| `CancelLogin` | Ends the login in progress, if any, and succeeds either way. |
+| `CancelLogin` | Ends the logins in progress, if any (a QR login and a credential login may run together, below), and succeeds either way. |
 | `Logout` | Logs the active account off and deletes its stored token. `NOT_LOGGED_IN` when there is no active account; `CONFLICT` while a game the daemon launched runs. |
 | `ListAccounts` | The remembered accounts (those with a stored token) and the active account's Steam id, or 0. |
 | `SwitchAccount{steam_id}` | Logs off the active account and logs on as a remembered one (`auth.md` §6). Replies once that logon has succeeded or failed. `NOT_FOUND` for an account that is not remembered; `CONFLICT` while a game the daemon launched runs. |
@@ -174,12 +174,21 @@ login. After `LoginStartedResponse` the daemon sends:
   meanwhile, so approving in the app finishes the login even while a code
   prompt waits.
 - exactly one `LoginEnded`, with the account on success or an `Error`
-  otherwise. On success the account is already logged on.
+  otherwise, and `qr` (field 3) set when it ends the QR login. On
+  success the account is already logged on.
 
-One login runs at a time; a second one fails with `CONFLICT`. A login
-belongs to the connection that started it: if that connection closes, the
-daemon cancels the login. Starting a login while an account is active logs
-that account off first (`auth.md` §6).
+A QR login and a credential login can run at once, as the official
+client's sign-in screen runs them: the QR code is there beside the
+password form (`gui.md` §4.1). Both must come from the same connection;
+any other second login, or a second login of the same kind, fails with
+`CONFLICT`. When Steam accepts the password (`LoginWithCredentials`
+succeeds), the daemon ends the QR login, whose `LoginEnded` carries
+`qr` and the error "the password was accepted; the QR login ended". A
+refused password leaves the QR login running. `CancelLogin` ends every
+login in progress. A login belongs to the connection that started it:
+if that connection closes, the daemon cancels the login. Starting a
+login while an account is active logs that account off first
+(`auth.md` §6).
 
 ### 5.3 Library
 
@@ -235,6 +244,7 @@ These keys exist:
 | `compat.default_tool` | `STRING` | `proton_experimental` | Linux: the compatibility tool for apps without a Linux version that no other mapping covers; empty for none (`compat-tools.md` §2) |
 | `compat.tool.<app id>` | `STRING` | empty | Linux: the user's compatibility tool for one app, a tool's name, a selectable alias, or `none` for no tool (`compat-tools.md` §2); empty for Valve's mapping. A family of keys: `GetSettings` lists those with an override (`compat-tools.md` §8) |
 | `discovery.take_over_official` | `BOOL` | `false` | Linux: take over an official Steam client's `~/.steam` entries while it is not running, hand them back afterwards, and yield them when it starts (`steamworks-abi.md` §1.1.5). The description states its two risks; the CLI prints them when it is turned on, and the GUI asks to confirm |
+| `session.ask_account_at_start` | `BOOL` | `false` | At start, log no account on: the active account stays remembered, and the daemon waits for one to be chosen (`SwitchAccount`) or a login, with a `session_reason` saying so. The official client's "Ask which account to use each time Steam starts" (`always_show_user_chooser`, kept once per install and off unless set; `auth.md` §6). Applies at the next start |
 | `secrets.file_fallback` | `BOOL` | `false` | When no OS keyring is available, store refresh tokens in `secrets.json` in the data directory, mode 0600 (D-8, `auth.md` §4). A change applies to the next token read or write. |
 | `workshop.cache_limit` | `INTEGER` | `0` | MiB for the cached Workshop items of all library folders together, 0 to 2^30; 0 is no limit. Over it, the least recently used cached items are deleted (`workshop.md` §4) |
 

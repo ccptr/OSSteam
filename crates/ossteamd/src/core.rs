@@ -123,9 +123,12 @@ pub struct Core {
     session: session::Handle,
     /// The session as the worker last reported it.
     session_state: session::State,
-    /// The client whose login is in progress. The login is cancelled when
-    /// that client disconnects.
+    /// The client whose logins are in progress, and which kinds run: a
+    /// credential login and a QR login can run together (`ipc.md` §5.2).
+    /// They are cancelled when that client disconnects.
     login_owner: Option<ClientId>,
+    password_login: bool,
+    qr_login: bool,
     pics: pics::Handle,
     /// Read for `GetApp`; the PICS worker writes it.
     pics_cache: Cache,
@@ -192,6 +195,8 @@ impl Core {
             session: p.session,
             session_state: session::State::default(),
             login_owner: None,
+            password_login: false,
+            qr_login: false,
             pics: p.pics,
             pics_cache: p.pics_cache,
             library: None,
@@ -261,6 +266,8 @@ impl Core {
                             "the client that started the login left; cancelling it"
                         );
                         self.login_owner = None;
+                        self.password_login = false;
+                        self.qr_login = false;
                         self.session.cancel_login(None);
                     }
                 }
@@ -371,12 +378,13 @@ impl Core {
                 // Moved, not copied, into a type that zeroes it (IPC-10).
                 let password = Secret::new(std::mem::take(&mut req.password));
                 let username = req.username.trim().to_owned();
-                if let Some(busy) = self.login_busy() {
+                if let Some(busy) = self.login_busy(to.client, false) {
                     Some(Err(busy))
                 } else if username.is_empty() || password.is_empty() {
                     Some(Err(invalid("a username and a password are required")))
                 } else {
                     self.login_owner = Some(to.client);
+                    self.password_login = true;
                     self.session.send(Cmd::LoginWithCredentials {
                         reply: to,
                         username,
@@ -387,10 +395,11 @@ impl Core {
                 }
             }
             request::Method::LoginWithQr(req) => {
-                if let Some(busy) = self.login_busy() {
+                if let Some(busy) = self.login_busy(to.client, true) {
                     Some(Err(busy))
                 } else {
                     self.login_owner = Some(to.client);
+                    self.qr_login = true;
                     self.session.send(Cmd::LoginWithQr {
                         reply: to,
                         remember: req.remember,
@@ -485,11 +494,18 @@ impl Core {
         stop
     }
 
-    /// One login runs at a time. Refusing here keeps `login_owner` naming
-    /// the client whose login is running.
-    fn login_busy(&self) -> Option<RemoteError> {
-        self.login_owner
-            .map(|_| RemoteError::new(ErrorCode::Conflict, "a login is already in progress"))
+    /// One login of each kind runs at a time, both from one client.
+    /// Refusing here keeps `login_owner` naming the client whose logins
+    /// run.
+    fn login_busy(&self, client: ClientId, qr: bool) -> Option<RemoteError> {
+        let owner = self.login_owner?;
+        let same_kind = if qr {
+            self.qr_login
+        } else {
+            self.password_login
+        };
+        (owner != client || same_kind)
+            .then(|| RemoteError::new(ErrorCode::Conflict, "a login is already in progress"))
     }
 
     fn reply(&mut self, to: ReplyTo, result: Result<response::Result, RemoteError>) {
@@ -549,9 +565,16 @@ impl Core {
                 self.broadcast(Topic::Session, event::Kind::LoginPrompt(p));
                 Ok(())
             }
-            Report::LoginEnded(ev) => {
-                self.login_owner = None;
-                if let Some(ev) = ev {
+            Report::LoginEnded { qr, event } => {
+                if qr {
+                    self.qr_login = false;
+                } else {
+                    self.password_login = false;
+                }
+                if !self.qr_login && !self.password_login {
+                    self.login_owner = None;
+                }
+                if let Some(ev) = event {
                     self.broadcast(Topic::Session, event::Kind::LoginEnded(ev));
                 }
                 Ok(())

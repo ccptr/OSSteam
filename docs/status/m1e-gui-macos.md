@@ -1,6 +1,6 @@
 ---
 name: m1e-gui-macos
-description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07, then made Steam-like on branch gui-steam-look 2026-11-08 (gui.md §1.1 awaits sign-off); logged-in checks, macOS runs and §20 rows left
+description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07, then made Steam-like on branch gui-steam-look 2026-11-08, accepted 2026-11-25 with an account choice at start and the QR login beside the password; logged-in checks, macOS runs and §20 rows left
 metadata:
   type: project
 ---
@@ -56,6 +56,22 @@ which changes under the parallel suite.
   Hyprland the main thread wakes about once a second, for its pings).
   Windows clippy and the macOS check of ossteam-ui and ossteam-gui
   clean.
+
+- 2026-11-25: the maintainer accepted the Steam-like look, with two
+  changes, both following the official client: an option to choose
+  the account each time ossteam starts (`session.ask_account_at_start`,
+  the client's `always_show_user_chooser`; auth.md §6, ipc.md §5.4,
+  switch under the account tiles and in Settings, Account), and the QR
+  login running beside the password from the moment the form shows
+  (gui.md §4.1; ipc.md §5.2: a QR and a credential login at once, the
+  QR one ended when Steam accepts the password, `LoginEnded.qr`). Both
+  read from the client's `steamui` code and the SteamDatabase
+  protobufs, not observed in its window. Daemon tests in m1a.rs; GUI
+  checked on a headless sway with the gui_states bench (form with QR,
+  QR sign-in, tiles and the switch). Not run live yet: the QR beside
+  the password on the test account, and a daemon start with the
+  setting on. The "Show me a QR code" button the official client
+  shows on screens under 700 px is not followed (gui.md §4.1).
 
 Left: the rest of the logged-in GUI checks (m1e.md), the macOS
 acceptance runs ([hardware-mac-windows](hardware-mac-windows.md)), and

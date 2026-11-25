@@ -821,6 +821,9 @@ message LoginPrompt {
 message LoginEnded {
   Account account = 1;
   Error error = 2;
+  // This ends the QR login. A QR login and a credential login can run at
+  // once (ipc.md §5.2); each ends with its own LoginEnded.
+  bool qr = 3;
 }
 
 // Topic: LIBRARY. These apps were added to or removed from the library, or

@@ -85,15 +85,34 @@ pub enum LoginOutcome {
     Failed(String),
 }
 
-/// A login this GUI started (ipc.md §5.2, login flow).
+/// The QR login beside the sign-in form (`gui.md` §4.1).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum Qr {
+    /// None runs; the form starts one when it shows.
+    #[default]
+    Off,
+    /// Asked for, or running: the latest code once a prompt brought one.
+    Running(Option<String>),
+    /// Ended without signing in, with why; *Try again* starts a new one.
+    Failed(String),
+    /// Being cancelled; a new one starts once that is answered, so the
+    /// old one's end is not taken for the new one's.
+    Stopping,
+}
+
+/// The logins this GUI started (ipc.md §5.2, login flow): a password
+/// login and the QR login beside it.
 #[derive(Debug, Default)]
 pub struct Login {
-    /// Started and not ended.
+    /// The password login: asked for and not ended.
     pub running: bool,
-    /// The open prompts, one per kind; a rotated QR code replaces the old.
+    /// Steam accepted the password: its prompts replace the form.
+    pub accepted: bool,
+    /// The password login's open prompts, one per kind.
     pub prompts: Vec<v1::LoginPrompt>,
-    /// How the last login ended.
+    /// How the last login that signed in or the last password login ended.
     pub ended: Option<LoginOutcome>,
+    pub qr: Qr,
 }
 
 impl Login {
@@ -234,14 +253,40 @@ impl Store {
         match kind {
             event::Kind::SessionChanged(s) => self.session_changed(s),
             event::Kind::LoginPrompt(p) => {
-                if self.login.running {
+                if p.kind == v1::LoginPromptKind::QrUrl as i32 {
+                    // A rotated code replaces the old.
+                    if let Qr::Running(url) = &mut self.login.qr {
+                        *url = Some(p.qr_url);
+                    }
+                } else if self.login.running {
+                    // Only a password Steam accepted asks for anything.
+                    self.login.accepted = true;
                     self.login.prompts.retain(|o| o.kind != p.kind);
                     self.login.prompts.push(p);
                 }
                 Vec::new()
             }
+            event::Kind::LoginEnded(e) if e.qr => {
+                match (e.account, e.error) {
+                    (Some(a), _) => {
+                        self.login.qr = Qr::Off;
+                        self.login.ended = Some(LoginOutcome::LoggedOn(a));
+                    }
+                    // Not ours, or ours being cancelled.
+                    _ if !matches!(self.login.qr, Qr::Running(_)) => {}
+                    // The password took over (ipc.md §5.2): the form goes,
+                    // and a new code comes if it comes back.
+                    _ if self.login.running => self.login.qr = Qr::Off,
+                    (None, error) => {
+                        let why = error.map_or_else(|| "the QR login ended".into(), |e| e.message);
+                        self.login.qr = Qr::Failed(why);
+                    }
+                }
+                vec![Read::Accounts]
+            }
             event::Kind::LoginEnded(e) => {
                 self.login.running = false;
+                self.login.accepted = false;
                 self.login.prompts.clear();
                 self.login.ended = Some(match (e.account, e.error) {
                     (Some(a), _) => LoginOutcome::LoggedOn(a),
@@ -441,18 +486,39 @@ impl Store {
         }
     }
 
-    /// `LoginStartedResponse`: prompts and the outcome follow as events.
+    /// A password login was asked for: prompts and the outcome follow as
+    /// events, and may overtake the reply.
     pub fn login_started(&mut self) {
         self.login.running = true;
+        self.login.accepted = false;
         self.login.prompts.clear();
         self.login.ended = None;
     }
 
-    /// The login could not start, or was cancelled.
+    /// `LoginStartedResponse` to the password login: Steam took it.
+    pub fn login_accepted(&mut self) {
+        if self.login.running {
+            self.login.accepted = true;
+        }
+    }
+
+    /// The password login could not start, or was cancelled.
     pub fn login_stopped(&mut self, error: Option<String>) {
         self.login.running = false;
+        self.login.accepted = false;
         self.login.prompts.clear();
         self.login.ended = error.map(LoginOutcome::Failed);
+    }
+
+    /// A QR login was asked for.
+    pub fn qr_started(&mut self) {
+        self.login.qr = Qr::Running(None);
+    }
+
+    /// The QR login could not start (with why), or its cancel was
+    /// answered (`None`).
+    pub fn qr_stopped(&mut self, error: Option<String>) {
+        self.login.qr = error.map_or(Qr::Off, Qr::Failed);
     }
 
     // Notices.
@@ -770,31 +836,56 @@ mod tests {
                 ..Default::default()
             })
         };
+        let ended = |qr: bool, error: &str| {
+            event::Kind::LoginEnded(v1::LoginEnded {
+                account: None,
+                error: Some(v1::Error {
+                    message: error.into(),
+                    ..Default::default()
+                }),
+                qr,
+            })
+        };
+        // A code nobody here asked for is not shown.
         s.apply(qr("https://s.team/q/1/a"));
-        assert!(s.login.prompts.is_empty());
+        assert_eq!(s.login.qr, Qr::Off);
 
-        s.login_started();
+        // The latest code shows; an ended QR login says why.
+        s.qr_started();
         s.apply(qr("https://s.team/q/1/a"));
         s.apply(qr("https://s.team/q/1/b"));
-        assert_eq!(s.login.prompts.len(), 1);
-        assert_eq!(
-            s.login.prompt(v1::LoginPromptKind::QrUrl).unwrap().qr_url,
-            "https://s.team/q/1/b"
-        );
+        assert_eq!(s.login.qr, Qr::Running(Some("https://s.team/q/1/b".into())));
+        assert_eq!(s.apply(ended(true, "the code expired")), [Read::Accounts]);
+        assert_eq!(s.login.qr, Qr::Failed("the code expired".into()));
+        assert_eq!(s.login.ended, None);
 
-        let reads = s.apply(event::Kind::LoginEnded(v1::LoginEnded {
-            account: None,
-            error: Some(v1::Error {
-                message: "the code expired".into(),
-                ..Default::default()
-            }),
+        // A password Steam accepts ends the QR login quietly, and its
+        // prompts are the page's.
+        s.qr_started();
+        s.login_started();
+        s.apply(ended(true, "the password was accepted; the QR login ended"));
+        assert_eq!(s.login.qr, Qr::Off);
+        assert!(!s.login.accepted);
+        s.apply(event::Kind::LoginPrompt(v1::LoginPrompt {
+            kind: v1::LoginPromptKind::EmailCode as i32,
+            ..Default::default()
         }));
-        assert_eq!(reads, [Read::Accounts]);
-        assert!(!s.login.running && s.login.prompts.is_empty());
+        assert!(s.login.accepted);
+        assert_eq!(s.login.prompts.len(), 1);
+        s.apply(ended(false, "the login was cancelled"));
+        assert!(!s.login.running && !s.login.accepted && s.login.prompts.is_empty());
         assert_eq!(
             s.login.ended,
-            Some(LoginOutcome::Failed("the code expired".into()))
+            Some(LoginOutcome::Failed("the login was cancelled".into()))
         );
+
+        // A cancelled QR login's end is not taken for a failure.
+        s.qr_started();
+        s.login.qr = Qr::Stopping;
+        s.apply(ended(true, "the login was cancelled"));
+        assert_eq!(s.login.qr, Qr::Stopping);
+        s.qr_stopped(None);
+        assert_eq!(s.login.qr, Qr::Off);
     }
 
     #[test]

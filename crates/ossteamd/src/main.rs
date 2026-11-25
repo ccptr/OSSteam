@@ -262,6 +262,7 @@ fn serve(
             cell_id,
             open_secrets,
             resume,
+            ask_account_at_start: config.ask_account_at_start(),
             pics: pics.sender(),
         },
         dialer,

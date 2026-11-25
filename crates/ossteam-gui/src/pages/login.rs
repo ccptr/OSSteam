@@ -16,9 +16,12 @@ use ossteam_ui::window::{Cx, ViewCx};
 use crate::gui::Gui;
 use crate::icons::{self, icon};
 use crate::model::Model;
-use crate::store::{Login, LoginOutcome, Store};
+use crate::pages::settings;
+use crate::store::{Login, LoginOutcome, Qr, Store};
 use crate::theme::Palette;
-use crate::widgets::{self, El, button, error_text, muted, qr_code, scrolling_page, text_field};
+use crate::widgets::{
+    self, El, button, error_text, muted, qr_code, scrolling_page, switch, text_field,
+};
 
 /// The box the page is drawn in, and an account's tile (`gui.md` §1.1).
 const BOX: (f32, f32) = (700.0, 440.0);
@@ -37,18 +40,11 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Password,
-    Qr,
-}
-
 pub struct LoginPage {
     scroll: ScrollHandle,
     /// The sign-in form instead of the accounts: after the plus, and
     /// for Add account.
     pub adding: bool,
-    tab: Tab,
     username: TextField,
     password: TextField,
     code: TextField,
@@ -72,7 +68,6 @@ impl Default for LoginPage {
         Self {
             scroll: ScrollHandle::new(),
             adding: false,
-            tab: Tab::Password,
             username: TextField::new("Account name", widgets::TEXT),
             password,
             code,
@@ -101,11 +96,11 @@ fn code_focus() -> FocusHandle {
     FocusHandle::named("login-code")
 }
 
-/// The buttons that start a login. While it runs, its Cancel takes the
-/// focus handle of the one that started it, which gets it back if the
-/// form returns.
+/// The button that starts a password login. While Steam Guard is asked
+/// for, Cancel takes its focus handle, which it gets back when the form
+/// returns.
 const SIGN_IN: &str = "sign-in";
-const SIGN_IN_QR: &str = "sign-in-qr";
+const QR_RETRY: &str = "qr-retry";
 
 /// Where focus goes as the page appears: the first account while they
 /// are shown, otherwise the first field still empty.
@@ -123,6 +118,12 @@ pub fn first_field(g: &Gui) -> FocusHandle {
 /// Whether the page shows the accounts to choose from.
 fn choosing(g: &Gui, m: &Model) -> bool {
     !g.login.adding && !m.store.login.running && !m.store.accounts.accounts.is_empty()
+}
+
+/// Whether the sign-in form is on the screen, with the QR code beside
+/// it (§4.1).
+fn form_shown(g: &Gui, m: &Model) -> bool {
+    g.showing_login() && !choosing(g, m) && !m.store.login.accepted
 }
 
 /// The ids of the account tiles in order, the plus last; none while the
@@ -178,8 +179,27 @@ fn code_prompt_shown(login: &Login) -> bool {
 /// code field takes it, unless focus is elsewhere. A login that ends
 /// without signing in brings the form back, and the password field (the
 /// first one still empty) takes focus, so a refused password can be
-/// typed again at once; on the QR tab, Show QR code takes it.
+/// typed again at once.
+///
+/// The QR login follows the form (§4.1): it starts when the form shows
+/// and is cancelled when the form goes, but not while a password is on
+/// its way, which decides that.
 pub fn before_view(g: &mut Gui, cx: &mut Cx<Gui>) {
+    if let Some(m) = g.model() {
+        let form = form_shown(g, m);
+        if !m.store.login.running {
+            match &m.store.login.qr {
+                Qr::Off if form => start_qr(g),
+                Qr::Running(_) if !form => stop_qr(g),
+                Qr::Failed(_) if !form => {
+                    if let Some(m) = g.model_mut() {
+                        m.store.qr_stopped(None);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let running = g.model().is_some_and(|m| m.store.login.running);
     let shown = running && g.model().is_some_and(|m| code_prompt_shown(&m.store.login));
     let here = g.showing_login() && (cx.focused().is_none() || cx.contains_focused(page_focus()));
@@ -187,19 +207,17 @@ pub fn before_view(g: &mut Gui, cx: &mut Cx<Gui>) {
         cx.focus(code_focus());
     }
     if g.login.running && !running && here {
-        let target = match g.login.tab {
-            Tab::Password => first_field(g),
-            Tab::Qr => FocusHandle::named(SIGN_IN_QR),
-        };
+        let target = first_field(g);
         if cx.focus_visible() {
             cx.focus_from_keyboard(target);
         } else {
             cx.focus(target);
         }
     }
-    // A sign-in that worked ends Add account: the next time the page
-    // shows, it starts with the accounts again.
-    if g.login.running && !running && g.model().is_some_and(|m| logged_on(&m.store).is_some()) {
+    // A sign-in that worked, by password or by QR code, ends Add account:
+    // the next time the page shows, it starts with the accounts again.
+    // Add account clears the outcome as it opens the form.
+    if g.login.adding && g.model().is_some_and(|m| logged_on(&m.store).is_some()) {
         g.login.adding = false;
     }
     g.login.code_shown = shown;
@@ -231,17 +249,47 @@ fn sign_in(g: &mut Gui) {
     });
 }
 
-fn sign_in_with_qr(g: &mut Gui) {
-    let running = g.model().is_some_and(|m| m.store.login.running);
-    if g.login.busy || running {
-        return;
-    }
+/// Starts the QR login beside the form, with the form's Remember me.
+fn start_qr(g: &mut Gui) {
     let remember = g.login.remember;
-    start(g, move |c| c.login_with_qr(remember));
+    let Some(m) = g.model_mut() else {
+        return;
+    };
+    m.store.qr_started();
+    g.call(
+        move |c| c.login_with_qr(remember),
+        |g, r, _| {
+            if let (Err(e), Some(m)) = (r, g.model_mut()) {
+                m.store.qr_stopped(Some(e.message));
+            }
+        },
+    );
 }
 
-/// Starts a login. The store takes prompts from the moment the request
-/// goes, because they can overtake the reply on their way (§3).
+/// Cancels the QR login; the form starts a new one, if it is still
+/// there, once that is answered. Only while no password is on its way:
+/// `CancelLogin` ends both.
+fn stop_qr(g: &mut Gui) {
+    let Some(m) = g.model_mut() else {
+        return;
+    };
+    if m.store.login.running || !matches!(m.store.login.qr, Qr::Running(_)) {
+        return;
+    }
+    m.store.login.qr = Qr::Stopping;
+    g.call(
+        |c| c.cancel_login(),
+        |g, _, _| {
+            if let Some(m) = g.model_mut() {
+                m.store.qr_stopped(None);
+            }
+        },
+    );
+}
+
+/// Starts a password login. The store takes prompts from the moment the
+/// request goes, because they can overtake the reply on their way (§3).
+/// The QR login keeps running beside it until Steam takes the password.
 fn start(g: &mut Gui, f: impl FnOnce(&Client) -> Result<(), ClientError> + Send + 'static) {
     let Some(m) = g.model_mut() else {
         return;
@@ -251,11 +299,18 @@ fn start(g: &mut Gui, f: impl FnOnce(&Client) -> Result<(), ClientError> + Send 
     g.login.busy = true;
     g.call(f, |g, r, _| {
         g.login.busy = false;
-        if let Err(e) = r {
-            if let Some(m) = g.model_mut() {
-                m.store.login_stopped(None);
+        match r {
+            Ok(()) => {
+                if let Some(m) = g.model_mut() {
+                    m.store.login_accepted();
+                }
             }
-            g.login.error = Some(e.message);
+            Err(e) => {
+                if let Some(m) = g.model_mut() {
+                    m.store.login_stopped(None);
+                }
+                g.login.error = Some(e.message);
+            }
         }
     });
 }
@@ -429,10 +484,21 @@ fn accounts(g: &Gui, m: &Model, p: Palette) -> El {
         plus
     } else {
         plus.on_click(|g: &mut Gui, cx: &mut Cx<Gui>| {
+            // An earlier sign-in's outcome would end the adding at once.
+            if let Some(m) = g.model_mut() {
+                m.store.login.ended = None;
+            }
             g.login.adding = true;
             g.login.error = None;
             cx.focus(first_field(g));
         })
+    });
+    // The official client's switch under its accounts (§4.1).
+    let ask = settings::shown_bool(g, m, settings::ASK_ACCOUNT).map(|on| {
+        El::from(
+            switch(p, "ask-account", settings::ASK_ACCOUNT_LABEL, on)
+                .on_toggle(move |g, _| settings::set_bool(g, settings::ASK_ACCOUNT, !on)),
+        )
     });
     panel()
         .gap(28.0)
@@ -443,6 +509,9 @@ fn accounts(g: &Gui, m: &Model, p: Palette) -> El {
                 .font_weight(widgets::BOLD),
         )
         .child(tiles)
+        .when_some(ask, |d, a| {
+            d.child(panel().row().justify(Justify::Center).child(a))
+        })
 }
 
 /// A label over a field in the sign-in form, in small capitals; the
@@ -487,9 +556,36 @@ fn checkbox(
         .child(text(label).font_size(13.0).text_color(p.muted))
 }
 
+/// The QR code's square: the code, a word while it comes, or why the QR
+/// login ended and *Try again* (§4.1).
+fn qr_square(p: Palette, qr: &Qr) -> El {
+    let square = panel()
+        .size(200.0, 200.0)
+        .center()
+        .radius(6.0)
+        .background(p.field);
+    match qr {
+        Qr::Running(Some(url)) => qr_code(p, url, 200.0),
+        Qr::Failed(why) => square
+            .gap(10.0)
+            .pad(12.0)
+            .child(
+                text(why.clone())
+                    .font_size(widgets::SMALL)
+                    .text_color(p.muted),
+            )
+            .child(button(p, QR_RETRY, "Try again").middle().on_click(|g, _| {
+                if let Some(m) = g.model_mut() {
+                    m.store.qr_stopped(None);
+                }
+            })),
+        _ => square.child(muted(p, "Getting a code…")),
+    }
+}
+
 /// The sign-in form: the account name and password at the left, the QR
 /// code at the right (§4.1).
-fn form(g: &Gui, p: Palette, cx: &ViewCx) -> El {
+fn form(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     let page = &g.login;
     let left = panel()
         .grow()
@@ -516,7 +612,11 @@ fn form(g: &Gui, p: Palette, cx: &ViewCx) -> El {
             "remember",
             "Remember me",
             page.remember,
-            |g, _| g.login.remember = !g.login.remember,
+            |g, _| {
+                g.login.remember = !g.login.remember;
+                // The running QR login has the old choice.
+                stop_qr(g);
+            },
         ))
         .child(panel().height(8.0))
         .child(
@@ -534,10 +634,7 @@ fn form(g: &Gui, p: Palette, cx: &ViewCx) -> El {
                     .large()
                     .block()
                     .disabled(page.busy)
-                    .on_click(|g, _| {
-                        g.login.tab = Tab::Password;
-                        sign_in(g);
-                    }),
+                    .on_click(|g, _| sign_in(g)),
                 ),
             ),
         );
@@ -546,22 +643,7 @@ fn form(g: &Gui, p: Palette, cx: &ViewCx) -> El {
         .no_shrink()
         .gap(10.0)
         .child(form_label(p, "Or use a QR code", true))
-        .child(
-            panel()
-                .size(200.0, 200.0)
-                .center()
-                .radius(6.0)
-                .background(p.field)
-                .child(
-                    button(p, SIGN_IN_QR, "Show QR code")
-                        .middle()
-                        .disabled(page.busy)
-                        .on_click(|g, _| {
-                            g.login.tab = Tab::Qr;
-                            sign_in_with_qr(g);
-                        }),
-                ),
-        )
+        .child(qr_square(p, &m.store.login.qr))
         .child(
             text("Scan it with the Steam mobile app.")
                 .font_size(widgets::SMALL)
@@ -581,16 +663,6 @@ fn prompts(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     let mut out = panel().gap(12.0);
     if login.prompts.is_empty() {
         out = out.child(muted(p, "Signing in…"));
-    }
-    if let Some(pr) = login.prompt(LoginPromptKind::QrUrl) {
-        out = out
-            .child(
-                panel()
-                    .row()
-                    .justify(Justify::Center)
-                    .child(qr_code(p, &pr.qr_url, 220.0)),
-            )
-            .child(muted(p, "Scan with the Steam mobile app."));
     }
     let code_prompt = login
         .prompt(LoginPromptKind::DeviceCode)
@@ -633,14 +705,10 @@ fn prompts(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
         };
         out = out.child(muted(p, words));
     }
-    let started_by = match g.login.tab {
-        Tab::Password => SIGN_IN,
-        Tab::Qr => SIGN_IN_QR,
-    };
     out.child(
         button(p, "cancel-login", "Cancel")
             .secondary()
-            .focus(FocusHandle::named(started_by))
+            .focus(FocusHandle::named(SIGN_IN))
             .on_click(|g, _| cancel(g)),
     )
 }
@@ -661,12 +729,12 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
     let reason = (!store.status.session_reason.is_empty() && store.account().is_some())
         .then(|| store.status.session_reason.clone());
     let choose = choosing(g, m);
-    let main = if store.login.running {
+    let main = if store.login.accepted {
         prompts(g, m, p, cx)
     } else if choose {
         accounts(g, m, p)
     } else {
-        form(g, p, cx)
+        form(g, m, p, cx)
     };
     // Back to the accounts, from the form, when there are any.
     let back =

@@ -155,7 +155,10 @@ pub struct Worker {
     live: Option<Live>,
     active: Option<Active>,
     logged_on: bool,
-    login: Option<Login>,
+    /// The credential login and the QR login, which can run together
+    /// (`ipc.md` §5.2).
+    password: Option<Login>,
+    qr: Option<Login>,
     /// When to try to log the active account on again. `None` while
     /// logged on, and while retrying is pointless until the user acts.
     retry_at: Option<Instant>,
@@ -191,7 +194,8 @@ impl Worker {
             live: None,
             active: None,
             logged_on: false,
-            login: None,
+            password: None,
+            qr: None,
             retry_at: None,
             retry_failures: 0,
             connecting: false,
@@ -207,7 +211,14 @@ impl Worker {
     /// Runs until the command channel closes, then logs off (SPEC D-5).
     pub fn run(mut self, cmds: &Receiver<Cmd>) {
         if let Some(account) = self.settings.resume.take() {
-            self.resume(account);
+            if self.settings.ask_account_at_start {
+                tracing::info!("session.ask_account_at_start is on; waiting for an account");
+                self.reason = "choose an account: session.ask_account_at_start is on \
+                               (ossteam account switch, or a login)"
+                    .into();
+            } else {
+                self.resume(account);
+            }
         }
         self.publish();
         loop {
@@ -234,12 +245,10 @@ impl Worker {
             self.settle();
             self.publish();
         }
-        if self.login.is_some() {
-            self.end_login(Err(RemoteError::new(
-                ErrorCode::NotLoggedIn,
-                "the daemon is stopping",
-            )));
-        }
+        self.end_logins(&RemoteError::new(
+            ErrorCode::NotLoggedIn,
+            "the daemon is stopping",
+        ));
         self.logoff();
         self.drop_connection();
     }
@@ -293,18 +302,36 @@ impl Worker {
         }
     }
 
+    fn logging_in(&self) -> bool {
+        self.password.is_some() || self.qr.is_some()
+    }
+
+    fn slot(&mut self, qr: bool) -> &mut Option<Login> {
+        if qr { &mut self.qr } else { &mut self.password }
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
-        match &self.login {
-            Some(l) => Some(l.next_poll),
-            None => self.retry_at,
+        let polls = [&self.password, &self.qr]
+            .into_iter()
+            .flatten()
+            .map(|l| l.next_poll)
+            .min();
+        if self.logging_in() {
+            polls
+        } else {
+            self.retry_at
         }
     }
 
     fn on_timers(&mut self) {
         let now = Instant::now();
-        if self.login.as_ref().is_some_and(|l| now >= l.next_poll) {
-            self.poll_login();
-        } else if self.login.is_none() && self.retry_at.is_some_and(|t| now >= t) {
+        if self.logging_in() {
+            for qr in [false, true] {
+                if self.slot(qr).as_ref().is_some_and(|l| now >= l.next_poll) {
+                    self.poll_login(qr);
+                }
+            }
+        } else if self.retry_at.is_some_and(|t| now >= t) {
             self.retry_at = None;
             self.reconnect();
         }
@@ -312,7 +339,7 @@ impl Worker {
 
     /// Closes a connection nobody needs: no account and no login.
     fn settle(&mut self) {
-        if self.active.is_none() && self.login.is_none() && self.live.is_some() {
+        if self.active.is_none() && !self.logging_in() && self.live.is_some() {
             self.drop_connection();
         }
     }
@@ -328,12 +355,10 @@ impl Worker {
             Cmd::LoginWithQr { reply, remember } => self.start_login(reply, Method::Qr, remember),
             Cmd::SubmitGuardCode { reply, code, kind } => self.submit_code(reply, code, kind),
             Cmd::CancelLogin { reply } => {
-                if self.login.is_some() {
-                    self.end_login(Err(RemoteError::new(
-                        ErrorCode::NotLoggedIn,
-                        "the login was cancelled",
-                    )));
-                }
+                self.end_logins(&RemoteError::new(
+                    ErrorCode::NotLoggedIn,
+                    "the login was cancelled",
+                ));
                 if let Some(to) = reply {
                     self.reply(
                         to,
@@ -440,12 +465,10 @@ impl Worker {
         let endpoint = live.conn.server().endpoint.clone();
         drop(live);
         let was_logged_on = std::mem::replace(&mut self.logged_on, false);
-        if self.login.is_some() {
-            self.end_login(Err(RemoteError::new(
-                ErrorCode::Network,
-                format!("lost the connection to Steam during the login: {why}"),
-            )));
-        }
+        self.end_logins(&RemoteError::new(
+            ErrorCode::Network,
+            format!("lost the connection to Steam during the login: {why}"),
+        ));
         if self.active.is_some() && was_logged_on {
             // Reconnect at once, to another server (NET-4). Further
             // failures back off.
@@ -829,10 +852,11 @@ impl Worker {
             Method::Qr => response::Result::LoginWithQr(r),
         };
         let ok = started(v1::LoginStartedResponse {});
-        // The core refuses a second login before it gets here; this guards
-        // the worker's own invariant. No LoginEnded: the running login
-        // still owns that.
-        if self.login.is_some() {
+        let qr = matches!(method, Method::Qr);
+        // The core refuses a second login of a kind before it gets here;
+        // this guards the worker's own invariant. No LoginEnded: the
+        // running login still owns that.
+        if self.slot(qr).is_some() {
             self.reply(
                 reply,
                 Err(RemoteError::new(
@@ -847,7 +871,7 @@ impl Worker {
                 reply,
                 Err(RemoteError::new(ErrorCode::Unsupported, e.to_string())),
             );
-            self.report(Report::LoginEnded(None));
+            self.report(Report::LoginEnded { qr, event: None });
             return;
         }
         // A new login replaces the active session (auth.md §6). Its token
@@ -862,8 +886,15 @@ impl Worker {
             self.report(Report::Active(None));
         }
 
-        let cancel = CancelToken::new();
-        *self.login_cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
+        // The two logins share one token: `CancelLogin` ends them both.
+        let cancel = match [&self.password, &self.qr].into_iter().flatten().next() {
+            Some(other) => other.cancel.clone(),
+            None => {
+                let cancel = CancelToken::new();
+                *self.login_cancel.lock().unwrap_or_else(|p| p.into_inner()) = cancel.clone();
+                cancel
+            }
+        };
         self.connecting = true;
         self.publish();
         let connected = self.connect_within(CONNECT_BUDGET, &cancel);
@@ -878,7 +909,7 @@ impl Worker {
                     format!("cannot reach Steam: {e}"),
                 )),
             );
-            self.report(Report::LoginEnded(None));
+            self.report(Report::LoginEnded { qr, event: None });
             return;
         }
 
@@ -911,12 +942,24 @@ impl Worker {
             Ok(p) => p,
             Err(e) => {
                 self.reply(reply, Err(auth_error(e)));
-                self.report(Report::LoginEnded(None));
+                self.report(Report::LoginEnded { qr, event: None });
                 return;
             }
         };
 
         self.reply(reply, Ok(ok));
+        // Steam took the password: the QR login beside it ends, as the
+        // official client's sign-in screen moves on to Steam Guard
+        // (`auth.md` §6).
+        if !qr && self.qr.take().is_some() {
+            self.report_login_ended(
+                true,
+                Err(RemoteError::new(
+                    ErrorCode::NotLoggedIn,
+                    "the password was accepted; the QR login ended",
+                )),
+            );
+        }
         if let Some(url) = &pending.challenge_url {
             self.report(Report::Prompt(v1::LoginPrompt {
                 kind: LoginPromptKind::QrUrl as i32,
@@ -939,7 +982,7 @@ impl Worker {
         for p in prompts {
             self.report(Report::Prompt(p));
         }
-        self.login = Some(Login {
+        *self.slot(qr) = Some(Login {
             pending,
             username,
             remember,
@@ -948,8 +991,9 @@ impl Worker {
         });
     }
 
-    fn poll_login(&mut self) {
-        let (Some(login), Some(live)) = (&mut self.login, &self.live) else {
+    fn poll_login(&mut self, qr: bool) {
+        let login = if qr { &mut self.qr } else { &mut self.password };
+        let (Some(login), Some(live)) = (login, &self.live) else {
             return;
         };
         match login.pending.poll(&live.conn, &login.cancel) {
@@ -967,18 +1011,28 @@ impl Worker {
                 login.next_poll = Instant::now() + login.pending.interval();
             }
             Ok(Poll::Done(tokens)) => {
-                let login = self.login.take().expect("matched above");
-                self.finish_login(&login, tokens);
+                let login = self.slot(qr).take().expect("matched above");
+                // The first login to sign in wins; the other one ends.
+                if self.slot(!qr).take().is_some() {
+                    self.report_login_ended(
+                        !qr,
+                        Err(RemoteError::new(
+                            ErrorCode::NotLoggedIn,
+                            "signed in with the other login",
+                        )),
+                    );
+                }
+                self.finish_login(qr, &login, tokens);
             }
             // One slow poll does not end the login; the next may answer.
             Err(AuthError::Call(CallError::Timeout)) => {
                 login.next_poll = Instant::now() + login.pending.interval();
             }
-            Err(e) => self.end_login(Err(auth_error(e))),
+            Err(e) => self.end_login(qr, Err(auth_error(e))),
         }
     }
 
-    fn finish_login(&mut self, login: &Login, tokens: Tokens) {
+    fn finish_login(&mut self, qr: bool, login: &Login, tokens: Tokens) {
         // Steam's spelling of the name wins over what the user typed.
         let name = Some(tokens.account_name.clone())
             .filter(|n| !n.is_empty())
@@ -989,10 +1043,13 @@ impl Worker {
                 .secrets()
                 .set(secrets::TOKENS, &name, &tokens.refresh_token)
             {
-                self.end_login(Err(RemoteError::new(
-                    ErrorCode::Internal,
-                    format!("signed in, but the token could not be stored: {e}"),
-                )));
+                self.report_login_ended(
+                    qr,
+                    Err(RemoteError::new(
+                        ErrorCode::Internal,
+                        format!("signed in, but the token could not be stored: {e}"),
+                    )),
+                );
                 return;
             }
             if let Some(g) = &tokens.new_guard_data
@@ -1020,6 +1077,7 @@ impl Worker {
             Ok(()) => {
                 let account = self.active.as_ref().map(Active::proto);
                 self.report_login_ended(
+                    qr,
                     account.ok_or_else(|| {
                         RemoteError::new(ErrorCode::Internal, "the account vanished")
                     }),
@@ -1031,35 +1089,49 @@ impl Worker {
                     err.message = format!("signed in, but {}", err.message);
                 }
                 self.after_failed_logon(&f);
-                self.report_login_ended(Err(err));
+                self.report_login_ended(qr, Err(err));
             }
         }
     }
 
-    fn end_login(&mut self, result: Result<v1::Account, RemoteError>) {
-        self.login = None;
-        self.report_login_ended(result);
+    fn end_login(&mut self, qr: bool, result: Result<v1::Account, RemoteError>) {
+        *self.slot(qr) = None;
+        self.report_login_ended(qr, result);
     }
 
-    fn report_login_ended(&self, result: Result<v1::Account, RemoteError>) {
+    /// Ends every login in progress with `error`.
+    fn end_logins(&mut self, error: &RemoteError) {
+        for qr in [false, true] {
+            if self.slot(qr).is_some() {
+                self.end_login(qr, Err(error.clone()));
+            }
+        }
+    }
+
+    fn report_login_ended(&self, qr: bool, result: Result<v1::Account, RemoteError>) {
         let ev = match result {
             Ok(a) => v1::LoginEnded {
                 account: Some(a),
                 error: None,
+                qr,
             },
             Err(e) => {
-                tracing::info!("login ended: {e}");
+                tracing::info!(qr, "login ended: {e}");
                 v1::LoginEnded {
                     account: None,
                     error: Some(e.into()),
+                    qr,
                 }
             }
         };
-        self.report(Report::LoginEnded(Some(ev)));
+        self.report(Report::LoginEnded {
+            qr,
+            event: Some(ev),
+        });
     }
 
     fn submit_code(&mut self, reply: ReplyTo, code: Secret, kind: LoginPromptKind) {
-        let Some(login) = &mut self.login else {
+        let Some(login) = &mut self.password else {
             self.reply(
                 reply,
                 Err(RemoteError::new(
@@ -1171,7 +1243,7 @@ impl Worker {
     }
 
     fn switch(&mut self, reply: ReplyTo, account: db::Account) {
-        if self.login.is_some() {
+        if self.logging_in() {
             self.reply(
                 reply,
                 Err(RemoteError::new(

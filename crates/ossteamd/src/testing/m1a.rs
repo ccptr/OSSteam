@@ -229,6 +229,113 @@ fn qr_login_with_a_rotated_challenge() {
     assert_eq!(library(&c), expected_library());
 }
 
+/// Waits for the end of the QR login (`qr`) or of the password login.
+fn ended_kind(c: &Client, qr: bool) -> v1::LoginEnded {
+    wait_event(c, "a login to end", |k| match k {
+        event::Kind::LoginEnded(e) if e.qr == qr => Some(e.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_password_takes_over_from_the_qr_login_beside_it() {
+    let alice = licensed(Account::new("alice", 1001));
+    let cm = steam().account(alice.clone());
+    let root = Root::new();
+    let d = TestDaemon::start(&root, &cm);
+    let c = d.subscribed(&[Topic::Session]);
+
+    c.login_with_qr(true).unwrap();
+    assert_eq!(prompt(&c).kind, LoginPromptKind::QrUrl as i32);
+    // One login of each kind, from one client (ipc.md §5.2).
+    assert_eq!(remote_code(c.login_with_qr(true)), ErrorCode::Conflict);
+    let other = d.client();
+    let r = other.login_with_credentials("alice", &password("alice"), true);
+    assert_eq!(remote_code(r), ErrorCode::Conflict);
+    assert_eq!(remote_code(other.login_with_qr(true)), ErrorCode::Conflict);
+
+    // Steam accepting the password ends the QR login, then signs in.
+    c.login_with_credentials("alice", &password("alice"), true)
+        .unwrap();
+    let qr = ended_kind(&c, true);
+    assert!(qr.account.is_none());
+    let error = qr.error.expect("the QR login ended with a reason");
+    assert!(error.message.contains("password was accepted"), "{error:?}");
+    let e = ended_kind(&c, false);
+    assert_eq!(e.account.map(|a| a.steam_id), Some(alice.steam_id.0));
+    wait_until("the logon", || logged_on_as(&c, alice.steam_id));
+}
+
+#[test]
+fn a_refused_password_leaves_the_qr_login_running() {
+    let dave = licensed(Account::new("dave", 1005));
+    let cm = steam().account(dave.clone());
+    let root = Root::new();
+    let d = TestDaemon::start(&root, &cm);
+    let c = d.subscribed(&[Topic::Session]);
+
+    c.login_with_qr(true).unwrap();
+    assert_eq!(prompt(&c).kind, LoginPromptKind::QrUrl as i32);
+    let r = c.login_with_credentials("dave", &Secret::new("nope".into()), true);
+    assert_eq!(remote_code(r), ErrorCode::NotLoggedIn);
+    cm.approve("dave");
+    let e = ended_kind(&c, true);
+    assert_eq!(e.account.map(|a| a.steam_id), Some(dave.steam_id.0));
+    wait_until("the logon", || logged_on_as(&c, dave.steam_id));
+}
+
+#[test]
+fn cancel_login_ends_both_logins() {
+    let cm = steam().account(Account::new("carol", 1004).guard(Guard::DeviceConfirmation));
+    let root = Root::new();
+    let d = TestDaemon::start(&root, &cm);
+    let c = d.subscribed(&[Topic::Session]);
+
+    c.login_with_qr(true).unwrap();
+    assert_eq!(prompt(&c).kind, LoginPromptKind::QrUrl as i32);
+    c.cancel_login().unwrap();
+    assert!(ended_kind(&c, true).error.is_some());
+    // Both slots are free again.
+    c.login_with_qr(true).unwrap();
+    c.login_with_credentials("carol", &password("carol"), true)
+        .unwrap();
+    assert!(ended_kind(&c, true).error.is_some());
+    assert_eq!(prompt(&c).kind, LoginPromptKind::DeviceConfirmation as i32);
+    c.cancel_login().unwrap();
+    assert!(ended_kind(&c, false).error.is_some());
+}
+
+#[test]
+fn ask_account_at_start_waits_for_a_choice() {
+    let alice = licensed(Account::new("alice", 1001));
+    let cm = steam().account(alice.clone());
+    let root = Root::new();
+    let d = TestDaemon::start(&root, &cm);
+    login(&d, "alice", true);
+    let c = d.client();
+    c.set_setting("session.ask_account_at_start", Some("true"))
+        .unwrap();
+    drop(c);
+    d.stop();
+
+    // The account stays remembered, but nothing logs it on.
+    let d = TestDaemon::start(&root, &cm);
+    let c = d.client();
+    std::thread::sleep(Duration::from_millis(500));
+    let s = c.get_status().unwrap();
+    assert!(s.account.is_none() && !s.logged_on);
+    assert!(
+        s.session_reason.contains("ask_account_at_start"),
+        "{}",
+        s.session_reason
+    );
+    assert_eq!(cm.logons(), ["alice"]);
+    assert_eq!(c.list_accounts().unwrap().accounts.len(), 1);
+    c.switch_account(alice.steam_id.0).unwrap();
+    wait_until("the chosen logon", || logged_on_as(&c, alice.steam_id));
+    assert!(c.get_status().unwrap().session_reason.is_empty());
+}
+
 #[test]
 fn wrong_password_fails_with_not_logged_in() {
     let cm = steam().account(Account::new("alice", 1001));

@@ -105,9 +105,13 @@ pub enum Report {
     },
     State(State),
     Prompt(v1::LoginPrompt),
-    /// A login is over. The event is `None` when the login failed before it
-    /// started; the reply to the login request said why.
-    LoginEnded(Option<v1::LoginEnded>),
+    /// A login is over: the QR login when `qr` is set, otherwise the
+    /// credential login. The event is `None` when the login failed before
+    /// it started; the reply to the login request said why.
+    LoginEnded {
+        qr: bool,
+        event: Option<v1::LoginEnded>,
+    },
     /// A refresh token for this account is now stored.
     Remembered {
         steam_id: SteamId,
@@ -191,6 +195,9 @@ pub struct Settings {
     pub open_secrets: fn(file_fallback: bool, data_dir: &Path) -> Secrets,
     /// The account to log on at start (`cm.md` §5, AUTH-3).
     pub resume: Option<db::Account>,
+    /// `session.ask_account_at_start`: leave [`Settings::resume`]
+    /// remembered but logged off, until one is chosen (`auth.md` §6).
+    pub ask_account_at_start: bool,
     /// The PICS worker, which follows the active account and its licenses.
     pub pics: Sender<pics::Cmd>,
 }

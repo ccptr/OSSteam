@@ -18,6 +18,7 @@ pub const COMPAT_DEFAULT_TOOL: &str = "compat.default_tool";
 pub const COMPAT_TOOL: &str = "compat.tool.<app id>";
 const COMPAT_TOOL_PREFIX: &str = "compat.tool.";
 pub const SECRETS_FILE_FALLBACK: &str = "secrets.file_fallback";
+pub const SESSION_ASK_ACCOUNT_AT_START: &str = "session.ask_account_at_start";
 pub const DISCOVERY_TAKE_OVER_OFFICIAL: &str = "discovery.take_over_official";
 pub const CONTENT_AUTO_UPDATE: &str = "content.auto_update";
 pub const CONTENT_BANDWIDTH_LIMIT: &str = "content.bandwidth_limit";
@@ -274,6 +275,13 @@ pub const DEFS: &[Def] = &[
         description: "When no OS keyring is available, store refresh tokens in a \
                       mode-0600 file in the data directory instead (SPEC D-8).",
     },
+    Def {
+        key: SESSION_ASK_ACCOUNT_AT_START,
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+        description: "Ask which account to use each time ossteam starts: at start, log no \
+                      account on and wait for one to be chosen. Applies at the next start.",
+    },
 ];
 
 /// The setting `key` names: one of [`DEFS`], or a member of a family
@@ -501,6 +509,11 @@ impl Config {
     /// `secrets.file_fallback` (SPEC D-8).
     pub fn file_fallback(&self) -> bool {
         self.bool(SECRETS_FILE_FALLBACK)
+    }
+
+    /// `session.ask_account_at_start` (`auth.md` §6).
+    pub fn ask_account_at_start(&self) -> bool {
+        self.bool(SESSION_ASK_ACCOUNT_AT_START)
     }
 
     /// One setting as clients see it; `key` is one [`def`] accepts.

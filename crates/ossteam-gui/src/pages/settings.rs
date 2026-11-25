@@ -35,6 +35,9 @@ const DOWNLOAD_KEYS: [&str; 5] = [
 ];
 const DEFAULT_TOOL: &str = "compat.default_tool";
 const TAKE_OVER: &str = "discovery.take_over_official";
+/// Shown under Account, and under the account tiles (`gui.md` §4.1).
+pub const ASK_ACCOUNT: &str = "session.ask_account_at_start";
+pub const ASK_ACCOUNT_LABEL: &str = "Ask which account to use each time ossteam starts";
 const TOOL_PREFIX: &str = "compat.tool.";
 const PICKER_TITLE: &str = "Add library folder";
 
@@ -173,6 +176,17 @@ impl Pending {
 /// The value a setting's control shows: the one on its way, if any.
 fn shown<'a>(g: &'a Gui, s: &'a v1::Setting) -> &'a str {
     g.settings.pending.shown(&s.key).unwrap_or(&s.value)
+}
+
+/// A boolean setting as its switch shows it, if the daemon has it.
+pub fn shown_bool(g: &Gui, m: &Model, key: &str) -> Option<bool> {
+    m.store.setting(key).map(|s| shown(g, s) == "true")
+}
+
+/// Sets a boolean setting from elsewhere than this page, as its switch
+/// here would.
+pub fn set_bool(g: &mut Gui, key: &str, on: bool) {
+    set(g, key.to_owned(), Some(on.to_string()));
 }
 
 pub fn page_focus() -> FocusHandle {
@@ -516,7 +530,7 @@ fn logout(g: &mut Gui) {
     );
 }
 
-fn account_view(g: &Gui, m: &Model, p: Palette) -> Option<El> {
+fn account_view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> Option<El> {
     let store = &m.store;
     let account = store.account()?;
     let state = store.status.persona_state();
@@ -607,6 +621,12 @@ fn account_view(g: &Gui, m: &Model, p: Palette) -> Option<El> {
                 "Persona state",
                 card(p).gap(4.0).pad(8.0).child(states),
             ))
+            .when_some(m.store.setting(ASK_ACCOUNT), |d, s| {
+                d.child(rows(
+                    p,
+                    vec![setting(g, s, label(ASK_ACCOUNT).map(str::to_owned), p, cx)],
+                ))
+            })
             .child(logout_row)
             .when_some(g.settings.account_error.clone(), |d, e| {
                 d.child(error_text(p, e))
@@ -779,6 +799,7 @@ fn label(key: &str) -> Option<&'static str> {
         "content.auto_update" => "Update automatically",
         "content.language" => "Content language",
         DEFAULT_TOOL => "Default compatibility tool",
+        ASK_ACCOUNT => ASK_ACCOUNT_LABEL,
         _ => return None,
     })
 }
@@ -847,13 +868,14 @@ pub fn view(g: &Gui, m: &Model, p: Palette, cx: &ViewCx) -> El {
             Some(i) => discovery(g, i, settings.get(TAKE_OVER), p, cx),
             None => panel(),
         },
-        Category::Account => account_view(g, m, p).unwrap_or_else(panel),
+        Category::Account => account_view(g, m, p, cx).unwrap_or_else(panel),
         Category::Daemon => {
             let named = |k: &str| {
                 DOWNLOAD_KEYS.contains(&k)
                     || k == DEFAULT_TOOL
                     || k.starts_with(TOOL_PREFIX)
                     || (k == TAKE_OVER && isolation.is_some())
+                    || (k == ASK_ACCOUNT && account)
             };
             let others: Vec<&v1::Setting> = settings
                 .values()

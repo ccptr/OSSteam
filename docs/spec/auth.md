@@ -153,9 +153,26 @@ account is active.
 
 The state database records the remembered accounts (Steam id, account
 name, persona name) and which one is active. At start the daemon logs the
-active account on again with its stored token (`cm.md` §5). A remembered
-login makes its account active; a `--no-remember` login does not, so it is
-not resumed.
+active account on again with its stored token (`cm.md` §5), unless
+`session.ask_account_at_start` is on (`ipc.md` §5.4). Then it logs no
+account on, keeps the active one remembered for when the setting is off
+again, and waits for a choice: `SwitchAccount` or a new login. This
+follows the official client's setting "Ask which account to use each
+time Steam starts" (`always_show_user_chooser` in its client settings,
+stored per install, not per account, and off unless set; seen in its
+UI code and the SteamDatabase protobufs on 2026-11-25), which shows its
+account chooser at start instead of signing the last account in. A
+remembered login makes its account active; a `--no-remember` login does
+not, so it is not resumed.
+
+A QR login and a credential login can run together (`ipc.md` §5.2), as
+in the official client's sign-in screen, where the QR code shows beside
+the password form from the start. There the QR session keeps polling
+while the password is typed, sent and refused, and stops once Steam
+accepts the password and the screen moves on to Steam Guard (seen in
+its UI code on 2026-11-25). The daemon does the same: a successful
+`BeginAuthSessionViaCredentials` drops the QR session, and the first of
+the two sessions to return tokens signs in.
 
 ## 7. What the daemon never does
 

@@ -1,6 +1,6 @@
 ---
 name: m1e-gui-macos
-description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07, then made Steam-like 2026-11-08, accepted and merged into main 2026-11-25 (not pushed) with an account choice at start and the QR login beside the password; logged-in checks, macOS runs and §20 rows left
+description: M1e status - GUI, macOS discovery and artwork committed; GUI look and layout overhauled 2026-11-07, then made Steam-like 2026-11-08, accepted and merged into main 2026-11-25 and pushed, with an account choice at start and the QR login beside the password; logged-in checks, macOS runs and §20 rows left
 metadata:
   type: project
 ---
@@ -72,7 +72,7 @@ which changes under the parallel suite.
   the password on the test account, and a daemon start with the
   setting on. Where the Login page still differs from the official
   client is listed in gui.md §4.1. Branch `gui-steam-look` merged into
-  `main` the same day; not pushed.
+  `main` the same day, and pushed.
 
 Left: the rest of the logged-in GUI checks (m1e.md), the macOS
 acceptance runs ([hardware-mac-windows](hardware-mac-windows.md)), and

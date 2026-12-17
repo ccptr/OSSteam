@@ -190,7 +190,7 @@ the two sessions to return tokens signs in.
 | Identity fields and values (§1) | not captured |
 | RSA scheme and encoding of the password (§2) | unverified |
 | Guard types and their numbering (§2) | taken from the vendored proto; behaviour unverified |
-| QR begin-session and polling (§3) | live 2026-10-17: `https://s.team/q/1/…` challenge, 5 s interval, device confirmation or device code offered, an unapproved poll is pending |
-| QR URL rotation during polling (§3) | unverified (no rotation within one poll) |
+| QR begin-session and polling (§3) | live 2026-10-17: `https://s.team/q/1/…` challenge, 5 s interval, device confirmation or device code offered, an unapproved poll is pending; approved in the mobile app and logged on, 2026-12-17 |
+| QR URL rotation during polling (§3) | unverified (no rotation within one poll; none in two QR logins with an account, 2026-12-17) |
 | Refresh token in `ClientLogon.access_token` (§4) | unverified |
 | Revocation EResults (§4) | unverified |

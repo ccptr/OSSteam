@@ -52,9 +52,11 @@ ossteam knows, in our own names:
 | `0x800` | not activated yet |
 
 A license grants its package unless it is pending, expired, cancelled
-(any of the three cancel bits) or not activated. *Unverified: the
-acceptance run compares the resulting library with the official client's
-on the same account (`m1a.md`).*
+(any of the three cancel bits) or not activated. On 2026-12-17 the
+packages this grants, borrowed licenses left out, were exactly the
+packages the store's `dynamicstore/userdata` lists as owned by the same
+account. *Unverified: the comparison with the official client's library
+(`m1a.md`).*
 
 **Borrowed licenses.** A license whose `owner_id` is non-zero and differs
 from the logged-on account's id comes from Family Sharing. Family Sharing
@@ -286,13 +288,13 @@ which ossteam leaves to the GUI.
 
 | Statement | Status |
 |---|---|
-| License list pushed after logon and on changes (§1) | unverified |
-| License flag bits and which ones grant nothing (§1) | unverified |
-| `owner_id` marks Family Sharing licenses (§1) | unverified |
+| License list pushed after logon and on changes (§1) | after logon, and after a reconnection, live 2026-12-17; on changes unverified |
+| License flag bits and which ones grant nothing (§1) | consistent 2026-12-17: the granted packages match the store's owned packages for the account; the meaning of each bit unverified |
+| `owner_id` marks Family Sharing licenses (§1) | consistent 2026-12-17: with those licenses left out, the granted packages match the store's owned packages for the account |
 | Access-token request and reply (§2) | unverified |
 | Product info split across responses with `response_pending` (§3) | unverified |
-| App buffer: text KeyValues with a trailing NUL, root `appinfo` (§3) | unverified |
-| Package buffer: 4-byte prefix, then binary KeyValues (§3) | unverified |
+| App buffer: text KeyValues with a trailing NUL, root `appinfo` (§3) | live 2026-12-17: every app the account's licenses grant parsed and cached |
+| Package buffer: 4-byte prefix, then binary KeyValues (§3) | live 2026-12-17: every package the account's licenses grant parsed and cached |
 | `meta_data_only` entries carry change numbers (§3) | unverified |
 | Changes-since request and the force-full flags (§4) | unverified |
 | Persona state numbers and `ClientChangeStatus` (§8) | unverified |

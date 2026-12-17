@@ -1,11 +1,11 @@
 ---
 name: m3-betas
-description: M3 betas - betas.md drafted (5228106); §9 answered 2026-11-03 but Q1 (key storage), Q4 (older forms) and Q5 (lcsrequired) left open; §8 needs a published beta code
+description: M3 betas - betas.md drafted (0bfcb50); §9 answered 2026-11-03 but Q1 (key storage), Q4 (older forms) and Q5 (lcsrequired) left open; §8 needs a published beta code
 metadata:
   type: project
 ---
 
-betas.md is drafted (5228106). Gate: §9 and §8, which needs a published
+betas.md is drafted (0bfcb50). Gate: §9 and §8, which needs a published
 beta code ([spec-review-gates](spec-review-gates.md)).
 
 - Today's PICS has no `pwdrequired` or `encryptedmanifests` (0 of 201

@@ -5,18 +5,18 @@ metadata:
   type: project
 ---
 
-Committed: spec `docs/spec/compat-tools.md` (682de1c); tool list,
+Committed: spec `docs/spec/compat-tools.md` (f3e80c8); tool list,
 mappings, manifests and chains in `ossteam-launch/src/compat/`
-(02c4a02); settings and install platform, schema 6 (4e7086a); chain
-launch with a deferred Launch reply while tool jobs run (e46bba8); GetApp
+(bdf4fd8); settings and install platform, schema 6 (27a74a8); chain
+launch with a deferred Launch reply while tool jobs run (8aba8db); GetApp
 `compat`, `info` output and `uninstall --remove-compat-data`, schema 7
-(67d6d46); steamclient.so copies and the abstract socket
-`ossteam-game-<uid>` (a5fbf2f); runbook `docs/acceptance/m1d.md`
-(3b87938). Daemon tests: `crates/ossteamd/src/testing/m1d.rs`.
+(a72f038); steamclient.so copies and the abstract socket
+`ossteam-game-<uid>` (ae0062d); runbook `docs/acceptance/m1d.md`
+(5d977b1). Daemon tests: `crates/ossteamd/src/testing/m1d.rs`.
 
 Left:
 - Install scripts in the prefix (compat-tools §7): built 2026-11-05
-  (f8543d4) and run live with Spacewar the same day
+  (2a06472) and run live with Spacewar the same day
   ([m1d](../acceptance/m1d.md)): its two registry values landed under
   `Wow6432Node`, and a second start planned nothing. Since 2026-11-07
   they follow the official client (§7.1): applied at the end of an

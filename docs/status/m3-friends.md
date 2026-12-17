@@ -1,11 +1,11 @@
 ---
 name: m3-friends
-description: M3 friends - friends.md drafted (00f4d0d); §11 answered 2026-11-03 as recommended; §10 observations need a second test account the maintainer has yet to make
+description: M3 friends - friends.md drafted (2671953); §11 answered 2026-11-03 as recommended; §10 observations need a second test account the maintainer has yet to make
 metadata:
   type: project
 ---
 
-friends.md is drafted (00f4d0d). Gate: §11 and §10, which need the
+friends.md is drafted (2671953). Gate: §11 and §10, which need the
 account logged in plus a second account
 ([spec-review-gates](spec-review-gates.md)).
 

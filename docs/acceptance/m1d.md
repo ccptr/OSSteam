@@ -26,7 +26,7 @@ build.
 | Uninstall deletes `compatdata/<app>` (§6.1) | built 2026-10-18 as `--remove-compat-data`; always since 2026-11-07, as the official client does; daemon test |
 | The shim in a container: library copies, the abstract socket (§9) | built 2026-10-18; daemon test of the abstract socket; never run in a real container |
 | Stopping through `use_tool_subprocess_reaper` (§10) | built 2026-10-18; run live 2026-11-07 with the Steam Linux Runtime 1.0 (scout on soldier) and 3.0 (sniper): both games ended by SIGINT within 2.1 s |
-| Install scripts in the prefix (§7) | built 2026-11-05 (f8543d4): Wine's registry files, the 32-bit view, `regedit` imports and Run Process entries as setup commands; daemon test with a fake Proton (`m1d::install_scripts_apply_to_the_prefix_before_the_game_starts`). Since 2026-11-07 as the official client does it (§7.1): applied at the end of an install or update and again at verify, nothing removed, Run Process On Uninstall entries before the prefix is deleted, paths on Wine's drive (`S:` for the library folder); the same daemon test, and unit tests of Wine's drive rule |
+| Install scripts in the prefix (§7) | built 2026-11-05 (2a06472): Wine's registry files, the 32-bit view, `regedit` imports and Run Process entries as setup commands; daemon test with a fake Proton (`m1d::install_scripts_apply_to_the_prefix_before_the_game_starts`). Since 2026-11-07 as the official client does it (§7.1): applied at the end of an install or update and again at verify, nothing removed, Run Process On Uninstall entries before the prefix is deleted, paths on Wine's drive (`S:` for the library folder); the same daemon test, and unit tests of Wine's drive rule |
 
 ## Setup
 

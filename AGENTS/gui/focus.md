@@ -5,7 +5,7 @@ metadata:
   type: reference
 ---
 
-The keyboard-only row first passed on Linux before the port (887ef16);
+The keyboard-only row first passed on Linux before the port (e9f0d5e);
 the `ossteam-ui` port keeps the same behaviour with the toolkit's own
 machinery.
 

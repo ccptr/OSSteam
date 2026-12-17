@@ -1,11 +1,11 @@
 ---
 name: m3-workshop
-description: M3 workshop - workshop.md drafted (0aa5bfc); §11 answered 2026-11-03 (own clean paths, no official layout; adjustable cache size); needs §10 (subscribing is visible)
+description: M3 workshop - workshop.md drafted (5e7d06a); §11 answered 2026-11-03 (own clean paths, no official layout; adjustable cache size); needs §10 (subscribing is visible)
 metadata:
   type: project
 ---
 
-workshop.md is drafted (0aa5bfc). Gate: §11 and §10; subscribing shows on
+workshop.md is drafted (5e7d06a). Gate: §11 and §10; subscribing shows on
 the profile, so ask first ([spec-review-gates](spec-review-gates.md)).
 
 - `depots/workshopdepot` is the app's own id (6 cached apps, including

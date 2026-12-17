@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-reference-hw.md §5 (e604d60) was answered on 2026-11-03:
+reference-hw.md §5 (d214afc) was answered on 2026-11-03:
 
 - Q1 and Q5: the Steam Deck will be the Linux reference, but it needs
   setting up. Until then budgets are judged on the dev PC: §20 rows are

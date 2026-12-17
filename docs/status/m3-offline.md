@@ -1,11 +1,11 @@
 ---
 name: m3-offline
-description: M3 offline - offline.md drafted (37f78f3); §10 answered 2026-11-03 as proposed but Q3 (offline logon ticket) open; a daemon started offline has an empty library today
+description: M3 offline - offline.md drafted (5ab8bd1); §10 answered 2026-11-03 as proposed but Q3 (offline logon ticket) open; a daemon started offline has an empty library today
 metadata:
   type: project
 ---
 
-offline.md is drafted (37f78f3). Gate: §10 and §9
+offline.md is drafted (5ab8bd1). Gate: §10 and §9
 ([spec-review-gates](spec-review-gates.md)).
 
 - Gap today: licenses are held in memory only, so a daemon started

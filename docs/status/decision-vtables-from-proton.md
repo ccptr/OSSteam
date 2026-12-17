@@ -7,4 +7,4 @@ metadata:
 
 vtables come from Proton (facts only). `vtables.txt` is in MSVC order;
 build.rs reverses overload runs (GetStat/GetStat_2…) on non-Windows
-targets (00dca80). Unverified against a native game.
+targets (982f618). Unverified against a native game.

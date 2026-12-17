@@ -1,12 +1,12 @@
 ---
 name: m2-drm
-description: M2 Steam DRM - drm.md drafted (13de005), not reviewed; SteamStub and CEG findings and its 4 open questions
+description: M2 Steam DRM - drm.md drafted (e5312e5), not reviewed; SteamStub and CEG findings and its 4 open questions
 metadata:
   type: project
 ---
 
 SPEC §13: no DRM code lands before `docs/spec/drm.md` is reviewed
-([spec-review-gates](spec-review-gates.md)). drm.md is drafted (13de005),
+([spec-review-gates](spec-review-gates.md)). drm.md is drafted (e5312e5),
 not reviewed.
 
 - The SteamStub key is in the wrapper's own header (the client hands

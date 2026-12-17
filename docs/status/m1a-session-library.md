@@ -8,7 +8,7 @@ metadata:
 Idle wakeups (§20): the CM I/O thread capped every poller wait at the
 1 s CONC-2 slice, so it woke 1.03 times a second when logged on and
 idle. `CancelToken::on_cancel` (ossteam-types) now wakes the poller
-(f24cdc6). The GUI row was dry-run on the gui_states bench (4a986d3).
+(a1647ce). The GUI row was dry-run on the gui_states bench (c76695c).
 
 Linux live run, 2026-12-17, on the maintainer's personal account, which
 they allowed for that session only (no test account at hand; see

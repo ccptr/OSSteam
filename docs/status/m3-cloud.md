@@ -1,11 +1,11 @@
 ---
 name: m3-cloud
-description: M3 cloud - cloud.md drafted (fd7c74d); §9 answered 2026-11-03 with Q1 (~/.SteamCloud) left until a game uses that root; needs the §8 live observations
+description: M3 cloud - cloud.md drafted (1de9740); §9 answered 2026-11-03 with Q1 (~/.SteamCloud) left until a game uses that root; needs the §8 live observations
 metadata:
   type: project
 ---
 
-cloud.md is drafted (fd7c74d). Gate: §9 answers and the §8 observations
+cloud.md is drafted (1de9740). Gate: §9 answers and the §8 observations
 ([spec-review-gates](spec-review-gates.md)).
 
 - Sources: SteamDatabase protobufs (Cloud.* service), Valve's Steam

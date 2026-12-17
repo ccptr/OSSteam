@@ -11,7 +11,7 @@ stays `FAILED` and resumable until someone resumes or cancels it
 failed on 2026-11-05 after a burst of HTTP 503 and stood failed for two
 days as job 17 until it was resumed by hand on 2026-11-06
 ([m1b-content](m1b-content.md), `docs/acceptance/m1b.md`). Retries now
-wait once every server has failed (`content.md` §7, 39fd332), so such a
+wait once every server has failed (`content.md` §7, 8887d8a), so such a
 burst no longer fails a job in seconds, but a job that does fail is
 still not tried again.
 

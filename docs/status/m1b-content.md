@@ -8,10 +8,10 @@ metadata:
 Committed: engine, downloader, depot selection, daemon jobs and folders,
 CLI, fake-CM/CDN daemon tests (`crates/ossteamd/src/testing/m1b.rs`),
 and install scripts at verify/uninstall
-(`crates/ossteamd/src/content/script/`, schema v5): 7450efa, 62acc30,
-5b6db26, 8cdc09f, 8189514. Runbook: `docs/acceptance/m1b.md`. GUI row
-dry-run on the bench (abf4bdb..e86b78f; the bench gained Fresh Extra DLC
-with its own depot). A resumed job's progress continues (4d9e34a;
+(`crates/ossteamd/src/content/script/`, schema v5): ed56fd7, d9211c2,
+e40f786, 179a3ac, 97665d8. Runbook: `docs/acceptance/m1b.md`. GUI row
+dry-run on the bench (7747ad0..5b59fb7; the bench gained Fresh Extra DLC
+with its own depot). A resumed job's progress continues (c0815d7;
 journal OSJ2 stores bytes downloaded, OSJ1 is still read).
 
 Left:
